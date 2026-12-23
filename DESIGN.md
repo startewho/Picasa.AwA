@@ -1,8 +1,70 @@
-# Picasa.AwA 看图软件设计稿 v0.1
+# Picasa.AwA 看图软件设计稿 v0.2
 
-> 状态：设计阶段，尚未开始实现。  
-> 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，不使用 `.awaui` / XAML / HTML）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位。  
+> 状态：设计已落地为可运行 MVP（Windows 桌面 NativeAOT + Android 宿主 + 响应式布局）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
+> 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，不使用 `.awaui` / XAML / HTML）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位；**NativeAOT 为硬性要求**；**Android 必须支持**；**布局必须响应式**。  
 > 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，使用 AwA.Arc 的深色设计语言重新表达，不复制其素材与商标。
+
+---
+
+## 0. v0.2 变更：NativeAOT、Android 与响应式（已实现）
+
+### 0.1 新增硬性约束与落地方式
+
+| 约束 | 设计决策 | 当前实现状态 |
+|---|---|---|
+| **必须 NativeAOT** | `Core` / `Imaging` / `App` 全部 `IsAotCompatible=true`；无反射、无 `Type.GetType`、无反射 JSON 序列化、无运行时程序集扫描；编解码器与主题均显式静态注册；持久化使用纯文本行；Debug 才引用 DevTools | 已验证 `dotnet publish src/Picasa.AwA.Desktop -c Release -r win-x64 -p:NativeAot=true` 产出可运行的 20.2 MB 原生 exe |
+| **Android 支持** | 新增 `Picasa.AwA.Android` 头项目（`net10.0-android`，`AwAUI.Android.App` / `AwAUIActivity`）；共享 `PicasaApplication` 不变；SAF 选择图片/文件夹；Content URI 通过 `OpenReadAsync` 解码；移动端更小的解码与缩略图内存预算 | `dotnet build`（Debug）与 `dotnet publish -c Release -f net10.0-android`（Release AOT，生成已签名 APK 约 16 MB）均通过；真机尚未验证（无设备/模拟器） |
+| **响应式布局** | CSS 媒体查询 + 实测尺寸驱动虚拟化 + 自绘表面 `OnContentBoxChanged` + 舞台按视口/DPR 重算适应缩放；桌面/平板/手机三档；侧栏在窄屏变为抽屉，信息面板在窄屏变为覆盖抽屉 | 已用 1440×900、1200×780、420×860@2x 无头截图及 UI 测试验证；旋转/分屏时由相同机制自动重排 |
+
+> **关于 Android 与 NativeAOT 的平台事实**：AwAUI 的 Android 宿主（`AwAUI.Android.App`）运行在 .NET for Android 上，交付形态是 Java Activity 壳 + Mono 运行时 + **Mono/LLVM AOT**（本项目在 Release 设置 `RunAOTCompilation=true`，发布日志可见全部程序集编译为 `.so`），并非桌面意义的 CoreCLR NativeAOT；AwAUI 目前只有桌面（Windows/macOS/Linux）与 HarmonyOS 使用 NativeAOT。共享层已严格满足 NativeAOT/裁剪约束，若未来 .NET for Android 支持 NativeAOT，可沿用同一套宿主接口。此差异已明确记录，不将 Android 的 Mono AOT 宣称为 NativeAOT。
+
+### 0.2 响应式断点（与 `AppStyles.cs` 一致）
+
+| 断点 | 图库视图 | 查看视图 |
+|---|---|---|
+| `> 900` 逻辑像素 | 左侧 238 DIP 常驻侧栏 + 虚拟化日期分组网格（列数按可用宽度动态计算） | 328 DIP 信息面板停靠右侧；底部胶片带 126 DIP；缩放 `− / 读数 / +`、Fit、1:1 全部显示 |
+| `721–900` | 搜索框收窄、副标题隐藏 | 信息面板改为右侧覆盖抽屉（带阴影）；胶片带 108 DIP |
+| `≤ 720` | 顶栏 52 DIP；侧栏变为左侧覆盖抽屉（`translateX` 滑入 + 遮罩），通过菜单按钮打开；网格自动变为 2 列；隐藏“打开文件夹”桌面临时按钮 | 隐藏缩放 `±` 步进与 Fit/1:1 文本（保留缩放读数 chip，点按在适应/100% 间切换，仍支持双击与拖拽平移）；左右导航热区缩小；胶片带 92 DIP、单元 68×76 DIP；信息面板覆盖抽屉 |
+| `≤ 480` | 侧栏宽 262 DIP；排序/缩略图 chip 只显示图标；网格外边距与间距收紧 | 文件副标题隐藏；状态栏隐藏次要元数据；提示左侧保留当前文件名 |
+
+动态响应点：
+
+- **图库网格**：`LibraryGrid` 订阅 `ScrollController.Scrolled` 只按 140px 桶更新可见范围；订阅 `UIRoot.LayoutCompleted` 读取滚动视口实际矩形，宽度变化时重算列数、单元尺寸与全部绝对定位坐标；仅实例化可见行。
+- **舞台**：`StageController.OnPaint` 每次读取 `ctx.ContentBox` 与 `ctx.Scale`；尺寸/DPR 变化时重新计算 `fitScale / minScale / maxScale`，处于适应模式则重新适应，否则约束当前平移，不丢用户缩放位置。
+- **胶片带**：`OnContentBoxChanged` 根据实际宽高切换紧凑度量（单元、间距、内边距），重新居中当前项并只补载可见 ±4 项缩略图。
+- **安全区**：根容器通过 `env(safe-area-inset-*, 0px)` 为刘海/圆角/手势条留白；Android 边到边窗口与软键盘由 AwAUI 宿主处理。
+- **触控目标**：手机布局按钮保持 36 DIP 图标热区，主要操作（选择图片、打开、重试）为 36–38 DIP 高；后续可进一步提升到 44–48 DIP。
+
+### 0.3 实际交付与路线图对照
+
+| 模块 | 已实现（本仓库） | 后续（Roadmap） |
+|---|---|---|
+| 核心/解码 | SimdCodecs 2.1.0 门面 + `HeifImageDecoder.Registration`；JPEG/PNG/APNG/WebP/GIF/TIFF/BMP/ICO/CUR/QOI/Netpbm/JP2/JBIG2 + HEIC；`ImageDecoder.Open(path)` 只读头扫描；`ApplyOrientation`；按像素预算选择 2 的幂缩放降采样；HDR/浮点/HEIF 10-bit 走 `ToFloats` 色调映射回退；缩略图优先嵌入预览 | 512px 瓦片金字塔、超大图窗口区域解码（`DecodeOptions.Region`）、完整 ICC 色彩管理、可调 HDR 曝光/映射、AVIF 升级、WIC/Magick 可选 Provider 程序集 |
+| 缩略图/胶片带 | 内存 LRU（桌面 420 / 移动 160 条）+ 磁盘缓存（`Platform.Paths.Cache/thumbs`，键含路径/大小/mtime/规格）；`Strip=256 / Grid=512` 两档；胶片带完全自绘，支持滚轮横滚、拖拽滚动、点击切换、当前项居中、状态点（动图蓝/多页橙/HDR 紫/损坏红） | 胶片带悬停 Tooltip、惯性/弹簧居中、缩略图尺寸快捷滑杆、LOD 预取 |
+| 查看舞台 | 深色舞台 + 自绘 `DrawingSurface`；滚轮锚点缩放、拖拽平移、双击/点按读数切换适应↔100%、Fit/1:1/±、键盘快捷键、左右导航、页码/尺寸分页器、动画播放/暂停、加载与错误卡片 | 双指捏合、平移惯性、查看模式旋转、复制/回收站/在文件夹中显示、幻灯片 |
+| 信息面板 | Arc Badge + 文件/图像/色彩/EXIF 分区；HEIC、EXIF 方向、DPI、动画/页数、ICC 名称、HDR 标记；明确提示 ICC 尚未应用 | 点击复制字段、原始 Exif/XMP 折叠浏览、直方图 |
+| 图库 | 扫描（4 并发读头）、文件名搜索、按日期/名称/大小/格式排序、日期分组虚拟化网格、单选/高亮/查看条、收藏/最近（应用数据文本持久化）、常用位置（图片/桌面/下载）、空状态与损坏条目 | 多选与范围选择、右键菜单、递归/跨文件夹连续浏览、拖放打开、缩略图大小滑杆 |
+| 宿主 | Desktop（WinExe + `AwAppBuilder`，支持 CLI 文件/文件夹参数与 `--software`）；Android（`AwAUIActivity`，SAF 多选/目录选择，Release AOT）；无头预览工具；xUnit 测试 | iOS / HarmonyOS / Browser 头（按需） |
+
+### 0.4 实际工程结构
+
+```text
+Picasa.AwA.slnx
+├─ src/Picasa.AwA.Core       领域模型、格式目录、ViewportMath、显示格式化（零 UI/解码依赖）
+├─ src/Picasa.AwA.Imaging    ImageCodecService、CodecBootstrapper、PixelOps（SimdCodecs 适配）
+├─ src/Picasa.AwA.App        纯 C# 组件、AppStore、StageController、Filmstrip、样式、ThumbnailService
+├─ src/Picasa.AwA.Desktop    AwAUI.Desktop.App 入口，可 NativeAOT 发布
+├─ src/Picasa.AwA.Android    AwAUI.Android.App 入口（MainActivity : AwAUIActivity）
+├─ tests/Picasa.AwA.Tests    xUnit：Core / Imaging / 无头 UI 集成（20 个测试）
+└─ tools/Picasa.AwA.Preview  无头软件渲染截图 + 测试素材生成工具
+```
+
+### 0.5 NativeAOT 约束下的实现约定
+
+- 不引入 `System.Text.Json` 反射序列化：收藏/最近用 `FAV\tpath` / `REC\tpath` 行文本；缩略图缓存的键摘要使用静态 `SHA256.HashData`，磁盘格式为带 `PTH1` 魔数的原始预乘 BGRA。
+- 所有组件由父组件显式 `new` 出来，通过 `Provide<AppStore>()` / `Use<AppStore>()` 共享状态；`GridCell` 手写 `PropsEqual/AdoptProps`，不使用反射式绑定。
+- 图标来自 `ArcIcons` 静态属性（编译期 SVG 文档），不动态加载程序集资源；字号/颜色/主题全部走 Arc 静态样式与 CSS token。
+- 可选扩展（HEIF 默认随包）通过 MSBuild 属性 `EnableHeif=false` 可裁掉包与注册代码；WIC/Magick Provider 进入路线图时同样以显式 `PackageReference` + 组合根注册的方式接入，不使用 `Assembly.Load`。
 
 ---
 

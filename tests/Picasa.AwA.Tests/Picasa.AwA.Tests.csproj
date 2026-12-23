@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Picasa.AwA.Tests</RootNamespace>
+    <AssemblyName>Picasa.AwA.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Picasa.AwA.Core\Picasa.AwA.Core.csproj" />
+    <ProjectReference Include="..\..\src\Picasa.AwA.Imaging\Picasa.AwA.Imaging.csproj" />
+    <ProjectReference Include="..\..\src\Picasa.AwA.App\Picasa.AwA.App.csproj" />
+    <PackageReference Include="AwAUI.Headless" Version="$(AwAuiVersion)" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+</Project>

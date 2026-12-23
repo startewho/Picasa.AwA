@@ -6,4 +6,10 @@
     <Project Path="src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj" />
     <Project Path="src/Picasa.AwA.Android/Picasa.AwA.Android.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Picasa.AwA.Tests/Picasa.AwA.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Picasa.AwA.Preview/Picasa.AwA.Preview.csproj" />
+  </Folder>
 </Solution>

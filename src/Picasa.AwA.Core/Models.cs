@@ -99,7 +99,7 @@ public sealed record ExifInfo
     public string? Copyright { get; init; }
     public bool HasGps { get; init; }
     public string? GpsText { get; init; }
-    public string? CameraSummary => string.Join(" ", new[] { Make, Model }.WhereNonEmpty());
+    public string CameraSummary => string.Join(" ", new[] { Make, Model }.WhereNonEmpty()) ?? "";
     public bool IsEmpty => CameraSummary.Length == 0 && CapturedAt is null && ExposureTime is null && FNumber is null && Iso is null && FocalLength is null && !HasGps;
 }
 

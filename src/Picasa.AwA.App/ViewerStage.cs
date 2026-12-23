@@ -1,0 +1,239 @@
+using System;
+using AwA.Arc;
+using AwAUI.UI;
+using Picasa.AwA.Core;
+
+namespace Picasa.AwA.App;
+
+/// <summary>Custom-painted image stage. Gestures mutate StageController and invalidate paint; no component rebuilds occur.</summary>
+internal sealed class ViewerStage : Component
+{
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Action<DrawingSurfacePaintContext> _draw;
+    private readonly Action<PointerEvent> _pointerDown;
+    private readonly Action<PointerEvent> _pointerMove;
+    private readonly Action<PointerEvent> _pointerUp;
+    private readonly Action<PointerEvent> _pointerCancel;
+    private readonly Action<PointerEvent> _doubleClick;
+    private readonly Action<WheelEvent> _wheel;
+    private AppStore? _store;
+    private DrawingSurfaceElement? _surface;
+
+    public ViewerStage()
+    {
+        _draw = OnPaint;
+        _pointerDown = OnPointerDown;
+        _pointerMove = OnPointerMove;
+        _pointerUp = OnPointerUp;
+        _pointerCancel = OnPointerCancel;
+        _doubleClick = OnDoubleClick;
+        _wheel = OnWheel;
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _surface = _surfaceRef.Current as DrawingSurfaceElement;
+        if (_surface is not null) _store?.Stage.Attach(_surface, Root);
+        _surface?.Focus();
+    }
+
+    protected override void OnUnmount()
+    {
+        _store?.Stage.Detach();
+        _surface = null;
+        base.OnUnmount();
+    }
+
+    protected override Node Build()
+    {
+        _store = Use<AppStore>();
+        return new Div
+        {
+            Class = "stage",
+            Children =
+            [
+                new DrawingSurface
+                {
+                    Ref = _surfaceRef,
+                    Class = "stage-surface",
+                    TabIndex = 0,
+                    Draw = _draw,
+                    ClipToBounds = true,
+                    OnPointerDown = _pointerDown,
+                    OnPointerMove = _pointerMove,
+                    OnPointerUp = _pointerUp,
+                    OnPointerCancel = _pointerCancel,
+                    OnDoubleClick = _doubleClick,
+                    OnWheel = _wheel,
+                },
+                new StageOverlay(),
+            ],
+        };
+    }
+
+    private void OnPaint(DrawingSurfacePaintContext ctx) => _store?.Stage.OnPaint(ctx);
+
+    private void OnPointerDown(PointerEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        _surface.Focus();
+        _store.Stage.PointerDown(_surface, e);
+    }
+
+    private void OnPointerMove(PointerEvent e)
+    {
+        _store?.Stage.PointerMove(e);
+    }
+
+    private void OnPointerUp(PointerEvent e)
+    {
+        _store?.Stage.PointerUp(e);
+    }
+
+    private void OnPointerCancel(PointerEvent e)
+    {
+        _store?.Stage.CancelDrag();
+    }
+
+    private void OnDoubleClick(PointerEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        var rect = _surface.GetBoundingClientRect();
+        var x = e.Position.X - rect.Left;
+        var y = e.Position.Y - rect.Top;
+        _store.Stage.ToggleFitActual(x, y);
+        e.PreventDefault();
+    }
+
+    private void OnWheel(WheelEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        var rect = _surface.GetBoundingClientRect();
+        var x = e.Position.X - rect.Left;
+        var y = e.Position.Y - rect.Top;
+        if (_store.Stage.WheelAt(x, y, e.DeltaY)) e.PreventDefault();
+    }
+}
+
+internal sealed class StageOverlay : Component
+{
+    protected override Node Build()
+    {
+        var store = Use<AppStore>();
+        var entries = store.Entries.Value;
+        int index = store.ActiveIndex.Value;
+        var header = store.ActiveHeader.Value;
+        var phase = store.Phase.Value;
+        var error = store.DocumentError.Value;
+        var note = store.FrameNote.Value;
+        int frame = store.CurrentFrameIndex.Value;
+        var children = new NodeList();
+
+        if (index > 0)
+        {
+            children.Add(new Div
+            {
+                Class = "stage-nav left",
+                Role = Role.Button,
+                TabIndex = 0,
+                AriaLabel = "上一张",
+                OnClick = _ => store.Previous(),
+                Children = [new Icon(ArcIcons.ChevronLeft) { Size = "26px" }],
+            });
+        }
+        if (index >= 0 && index < entries.Count - 1)
+        {
+            children.Add(new Div
+            {
+                Class = "stage-nav right",
+                Role = Role.Button,
+                TabIndex = 0,
+                AriaLabel = "下一张",
+                OnClick = _ => store.Next(),
+                Children = [new Icon(ArcIcons.ChevronRight) { Size = "26px" }],
+            });
+        }
+
+        var badges = new NodeList();
+        if (header is not null)
+        {
+            badges.Add(new Div { Class = "stage-pill", Children = [new Text(header.FormatName)] });
+            if (header.IsHdr) badges.Add(new Div { Class = "stage-pill hdr", Children = [new Text("HDR · 已映射到 SDR")] });
+        }
+        if (badges.Count > 0) children.Add(new Div { Class = "stage-badges", Children = badges });
+
+        if (phase == DocumentPhase.Loading)
+        {
+            children.Add(new Div
+            {
+                Class = "stage-loading",
+                Children =
+                [
+                    new Icon(ArcIcons.LoaderCircle) { Size = "15px" },
+                    new Text(header is { FrameKind: FrameKind.Animation } ? "正在准备动画…" : "正在解码…"),
+                ],
+            });
+        }
+
+        if (phase == DocumentPhase.Error)
+        {
+            string name = index >= 0 && index < entries.Count ? entries[index].Item.Name : "";
+            var actions = new NodeList
+            {
+                Ui.TextButton("重试", ArcIcons.RefreshCw, _ => store.RetryActive(), "accent small"),
+            };
+            if (index >= 0 && index < entries.Count - 1)
+                actions.Add(Ui.TextButton("下一张", ArcIcons.ArrowRight, _ => store.Next(), "soft small"));
+            children.Add(new Div
+            {
+                Class = "stage-error-card",
+                Children =
+                [
+                    new Div { Class = "stage-error-icon", Children = [new Icon(ArcIcons.CircleAlert) { Size = "24px" }] },
+                    new Text("无法显示这张图片") { Class = "stage-error-title" },
+                    new Text(name) { Class = "library-meta" },
+                    new Text(error) { Class = "stage-error-msg" },
+                    new Div { Class = "stage-error-actions", Children = actions },
+                ],
+            });
+        }
+
+        if (header is not null && header.FrameCount > 1 && header.FrameKind != FrameKind.Animation && phase != DocumentPhase.Error)
+        {
+            int count = header.FrameCount;
+            int current = Math.Clamp(frame, 0, count - 1);
+            string label = header.FrameKind == FrameKind.IconSizes
+                ? $"尺寸 {current + 1} / {count}"
+                : $"第 {current + 1} / {count} 页";
+            var left = new Div
+            {
+                Class = ClassValue.Cx("pager-btn", ("disabled", current <= 0)),
+                Role = Role.Button,
+                AriaLabel = "上一页",
+                OnClick = current > 0 ? _ => store.ChangeFrame(-1) : null,
+                Children = [new Icon(ArcIcons.ChevronLeft) { Size = "16px" }],
+            };
+            var right = new Div
+            {
+                Class = ClassValue.Cx("pager-btn", ("disabled", current >= count - 1)),
+                Role = Role.Button,
+                AriaLabel = "下一页",
+                OnClick = current < count - 1 ? _ => store.ChangeFrame(1) : null,
+                Children = [new Icon(ArcIcons.ChevronRight) { Size = "16px" }],
+            };
+            children.Add(new Div
+            {
+                Class = "frame-pager",
+                Children = [left, new Text(label) { Class = "pager-label" }, right],
+            });
+        }
+
+        if (!string.IsNullOrEmpty(note) && phase == DocumentPhase.Ready)
+        {
+            children.Add(new Div { Class = "stage-note", Children = [new Text(note)] });
+        }
+
+        return new Fragment(children);
+    }
+}

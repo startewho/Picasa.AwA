@@ -1,0 +1,885 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.UI;
+using Picasa.AwA.Core;
+using Picasa.AwA.Imaging;
+
+namespace Picasa.AwA.App;
+
+/// <summary>Application state and actions. UI components read State fields in Build() and call methods for discrete events.</summary>
+public sealed class AppStore
+{
+    private readonly ImageCodecService _codec = new();
+    private readonly ThumbnailService _thumbnails;
+    private readonly ConcurrentQueue<Action> _posted = new();
+    private string? _listsPath;
+    private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _docCts;
+    private CancellationTokenSource? _animCts;
+    private CancellationTokenSource? _frameCts;
+    private int _docGen;
+    private int _animGen;
+    private int _frameGen;
+    private int _toastSeq;
+
+    public AppStore()
+    {
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        _thumbnails = new ThumbnailService(_codec, null, mobile ? 160 : 420);
+    }
+
+    public ImageCodecService Codec => _codec;
+    public ThumbnailService Thumbnails => _thumbnails;
+    public StageController Stage { get; } = new();
+
+    // ---- navigation / content state
+    public State<AppScreen> Screen { get; } = new(AppScreen.Library);
+    public State<IReadOnlyList<MediaEntry>> Entries { get; } = new(Array.Empty<MediaEntry>());
+    public State<int> ActiveIndex { get; } = new(-1);
+    public State<LibrarySource> Source { get; } = new(LibrarySource.Folder);
+    public State<string?> FolderPath { get; } = new((string?)null);
+    public State<string> FolderTitle { get; } = new("图库");
+    public State<bool> IsBusy { get; } = new(false);
+    public State<string> StatusText { get; } = new("");
+    public State<string> ToastText { get; } = new("");
+
+    // ---- library view state
+    public State<string> SearchQuery { get; } = new("");
+    public State<FolderSort> Sort { get; } = new(FolderSort.DateNewest);
+    public State<int> TileSize { get; } = new(190);
+    public State<bool> SidebarOpen { get; } = new(false);
+    public State<string> SelectedId { get; } = new("");
+    public State<IReadOnlyList<string>> Favorites { get; } = new(Array.Empty<string>());
+    public State<IReadOnlyList<string>> Recents { get; } = new(Array.Empty<string>());
+
+    // ---- viewer state
+    public State<bool> InfoOpen { get; } = new(false);
+    public State<bool> FilmstripOpen { get; } = new(true);
+    public State<DocumentPhase> Phase { get; } = new(DocumentPhase.Idle);
+    public State<string> DocumentError { get; } = new("");
+    public State<ImageHeader?> ActiveHeader { get; } = new((ImageHeader?)null);
+    public State<ExifInfo> ActiveExif { get; } = new(ExifInfo.Empty);
+    public State<string> FrameNote { get; } = new("");
+    public State<bool> IsAnimationPlaying { get; } = new(false);
+    public State<int> CurrentFrameIndex { get; } = new(0);
+
+    // ------------------------------------------------------------------ setup
+
+    public void ConfigureStorage(AppPaths paths)
+    {
+        try { _thumbnails.EnableDiskCache(Path.Combine(paths.Cache, "thumbs")); } catch { }
+        try
+        {
+            Directory.CreateDirectory(paths.AppData);
+            _listsPath = Path.Combine(paths.AppData, "lists.txt");
+            LoadLists();
+        }
+        catch { _listsPath = null; }
+    }
+
+    /// <summary>Thread-safe: queue work to run on the UI thread during the next drain tick.</summary>
+    public void Post(Action action) => _posted.Enqueue(action);
+
+    /// <summary>Runs on the UI thread from PicasaShell's clock-driven pump.</summary>
+    public void DrainPosted()
+    {
+        int budget = 64;
+        while (budget-- > 0 && _posted.TryDequeue(out var action))
+        {
+            try { action(); }
+            catch { /* UI callbacks must never take down the post pump */ }
+        }
+    }
+
+    private void LoadLists()
+    {
+        if (_listsPath is null || !File.Exists(_listsPath)) return;
+        var fav = new List<string>();
+        var rec = new List<string>();
+        foreach (var raw in File.ReadAllLines(_listsPath))
+        {
+            if (raw.StartsWith("FAV\t", StringComparison.Ordinal)) fav.Add(raw[4..]);
+            else if (raw.StartsWith("REC\t", StringComparison.Ordinal)) rec.Add(raw[4..]);
+        }
+        Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
+    }
+
+    private void SaveLists()
+    {
+        if (_listsPath is null) return;
+        try
+        {
+            var lines = new List<string>();
+            foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
+            foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
+            var tmp = _listsPath + ".tmp";
+            File.WriteAllLines(tmp, lines);
+            if (File.Exists(_listsPath)) File.Delete(_listsPath);
+            File.Move(tmp, _listsPath);
+        }
+        catch { /* persistence is best-effort */ }
+    }
+
+    public void Toast(string message)
+    {
+        ToastText.Value = message;
+        int seq = ++_toastSeq;
+        _ = Task.Delay(2800).ContinueWith(_ => Post(() =>
+        {
+            if (seq == _toastSeq) ToastText.Value = "";
+        }), TaskScheduler.Default);
+    }
+
+    public bool IsFavorite(MediaItem item)
+    {
+        var key = item.FilePath ?? item.Location;
+        return Favorites.Peek().Any(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void ToggleFavorite(MediaItem item)
+    {
+        if (item.FilePath is null)
+        {
+            Toast("已选择的外部图片暂不能收藏");
+            return;
+        }
+        var key = item.FilePath;
+        var list = Favorites.Peek().ToList();
+        int idx = list.FindIndex(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            list.RemoveAt(idx);
+            Toast("已取消收藏");
+        }
+        else
+        {
+            list.Insert(0, key);
+            Toast("已加入收藏");
+        }
+        Favorites.Value = list.ToArray();
+        SaveLists();
+    }
+
+    private void TrackRecent(MediaItem item)
+    {
+        if (item.FilePath is null) return;
+        var list = Recents.Peek().ToList();
+        list.RemoveAll(p => string.Equals(p, item.FilePath, StringComparison.OrdinalIgnoreCase));
+        list.Insert(0, item.FilePath);
+        if (list.Count > 120) list.RemoveRange(120, list.Count - 120);
+        Recents.Value = list.ToArray();
+        SaveLists();
+    }
+
+    public static IReadOnlyList<QuickFolder> GetQuickFolders()
+    {
+        var result = new List<QuickFolder>();
+        void Add(string label, Environment.SpecialFolder folder)
+        {
+            try
+            {
+                var path = Environment.GetFolderPath(folder);
+                if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path) && !result.Any(q => string.Equals(q.Path, path, StringComparison.OrdinalIgnoreCase)))
+                    result.Add(new QuickFolder(label, path));
+            }
+            catch { }
+        }
+        Add("图片", Environment.SpecialFolder.MyPictures);
+        Add("桌面", Environment.SpecialFolder.DesktopDirectory);
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var downloads = string.IsNullOrEmpty(home) ? null : Path.Combine(home, "Downloads");
+            if (downloads is not null && Directory.Exists(downloads) && !result.Any(q => string.Equals(q.Path, downloads, StringComparison.OrdinalIgnoreCase)))
+                result.Add(new QuickFolder("下载", downloads));
+        }
+        catch { }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ loading lists
+
+    private void CancelScan()
+    {
+        try { _scanCts?.Cancel(); } catch { }
+        _scanCts?.Dispose();
+        _scanCts = null;
+    }
+
+    private void StopDocumentWork()
+    {
+        _docGen++;
+        _animGen++;
+        _frameGen++;
+        try { _docCts?.Cancel(); } catch { }
+        try { _animCts?.Cancel(); } catch { }
+        try { _frameCts?.Cancel(); } catch { }
+        _docCts?.Dispose(); _docCts = null;
+        _animCts?.Dispose(); _animCts = null;
+        _frameCts?.Dispose(); _frameCts = null;
+        IsAnimationPlaying.Value = false;
+    }
+
+    private void StopFrameWork()
+    {
+        _animGen++;
+        _frameGen++;
+        try { _animCts?.Cancel(); } catch { }
+        try { _frameCts?.Cancel(); } catch { }
+        _animCts?.Dispose(); _animCts = null;
+        _frameCts?.Dispose(); _frameCts = null;
+        IsAnimationPlaying.Value = false;
+    }
+
+    private void ResetForLibrary()
+    {
+        _docGen++;
+        StopDocumentWork();
+        Screen.Value = AppScreen.Library;
+        ActiveIndex.Value = -1;
+        InfoOpen.Value = false;
+        SelectedId.Value = "";
+        Phase.Value = DocumentPhase.Idle;
+        DocumentError.Value = "";
+        ActiveHeader.Value = null;
+        ActiveExif.Value = ExifInfo.Empty;
+        FrameNote.Value = "";
+        CurrentFrameIndex.Value = 0;
+        Stage.SetEmpty();
+    }
+
+    public async Task LoadFolderAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        CancelScan();
+        ResetForLibrary();
+        var autoOpen = PicasaApplication.AutoOpenIndex;
+        PicasaApplication.AutoOpenIndex = -1;
+        var scanCts = new CancellationTokenSource();
+        _scanCts = scanCts;
+        var ct = scanCts.Token;
+        Source.Value = LibrarySource.Folder;
+        FolderPath.Value = path;
+        string title;
+        try { title = new DirectoryInfo(path).Name; } catch { title = path; }
+        FolderTitle.Value = string.IsNullOrWhiteSpace(title) ? path : title;
+        SearchQuery.Value = "";
+        IsBusy.Value = true;
+        StatusText.Value = "正在扫描文件夹…";
+        Stage.SetEmpty();
+        try
+        {
+            var items = await Task.Run(() => EnumerateFolder(path, ct), ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+            Post(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                Entries.Value = items.Select(MediaEntry.Pending).ToArray();
+                SelectedId.Value = "";
+                StatusText.Value = items.Count == 0 ? "这个文件夹里没有可查看的图片" : $"正在读取 {items.Count} 张图片的信息…";
+            });
+            var entries = await InspectAllAsync(items, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+            var sorted = SortEntries(entries, Sort.Peek());
+            Post(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                Entries.Value = sorted;
+                IsBusy.Value = false;
+                StatusText.Value = Entries.Peek().Count == 0 ? "这个文件夹里没有可查看的图片" : "";
+                if (sorted.Count > 0 && autoOpen >= 0)
+                    EnterViewer(Math.Clamp(autoOpen, 0, sorted.Count - 1));
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Post(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                Entries.Value = Array.Empty<MediaEntry>();
+                IsBusy.Value = false;
+                StatusText.Value = "";
+                Toast("无法读取文件夹：" + Short(ex.Message, 80));
+            });
+        }
+    }
+
+    private static IReadOnlyList<MediaItem> EnumerateFolder(string path, CancellationToken ct)
+    {
+        var items = new List<MediaItem>();
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.TopDirectoryOnly))
+        {
+            ct.ThrowIfCancellationRequested();
+            var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+            if (!FormatCatalog.IsKnownExtension(ext)) continue;
+            try
+            {
+                var attrs = File.GetAttributes(file);
+                if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+                if ((attrs & FileAttributes.Directory) != 0) continue;
+                items.Add(MediaItem.FromPath(file, Path.GetFileName(path)));
+            }
+            catch { }
+            if (items.Count >= 20000) break;
+        }
+        return items.OrderByDescending(i => i.ModifiedUtc).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private async Task<IReadOnlyList<MediaEntry>> InspectAllAsync(IReadOnlyList<MediaItem> items, CancellationToken ct)
+    {
+        if (items.Count == 0) return Array.Empty<MediaEntry>();
+        using var gate = new SemaphoreSlim(4, 4);
+        var tasks = new Task<MediaEntry>[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            tasks[i] = Task.Run(async () =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var result = await _codec.InspectAsync(item, readMetadata: false, ct).ConfigureAwait(false);
+                    return result.IsOk
+                        ? new MediaEntry(item, result.Header, result.Exif, null)
+                        : new MediaEntry(item, null, ExifInfo.Empty, result.Error ?? "无法读取");
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { return new MediaEntry(item, null, ExifInfo.Empty, "无法读取：" + Short(ex.Message, 60)); }
+                finally { gate.Release(); }
+            }, ct);
+        }
+        try
+        {
+            return await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+    }
+
+    private async Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst)
+    {
+        CancelScan();
+        ResetForLibrary();
+        var scanCts = new CancellationTokenSource();
+        _scanCts = scanCts;
+        var ct = scanCts.Token;
+        Source.Value = source;
+        FolderPath.Value = folderPath;
+        FolderTitle.Value = title;
+        SearchQuery.Value = "";
+        IsBusy.Value = true;
+        StatusText.Value = items.Count == 0 ? "这里还没有图片" : $"正在读取 {items.Count} 张图片的信息…";
+        Entries.Value = items.Select(MediaEntry.Pending).ToArray();
+        SelectedId.Value = "";
+        try
+        {
+            var entries = await InspectAllAsync(items, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+            var sorted = SortEntries(entries, Sort.Peek());
+            Post(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                Entries.Value = sorted;
+                IsBusy.Value = false;
+                StatusText.Value = sorted.Count == 0 ? "这里还没有图片" : "";
+                if (enterFirst && sorted.Count > 0) EnterViewer(0);
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Post(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                IsBusy.Value = false;
+                Toast("读取图片列表失败：" + Short(ex.Message, 80));
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ library actions
+
+    public void SetSearch(string? text) => SearchQuery.Value = text ?? "";
+
+    public void ToggleTileSize()
+    {
+        int cur = TileSize.Value;
+        TileSize.Value = cur switch { < 170 => 210, < 215 => 250, _ => 150 };
+    }
+
+    public void CycleSort()
+    {
+        var next = Sort.Value switch
+        {
+            FolderSort.DateNewest => FolderSort.Name,
+            FolderSort.Name => FolderSort.SizeLargest,
+            FolderSort.SizeLargest => FolderSort.Type,
+            _ => FolderSort.DateNewest,
+        };
+        Sort.Value = next;
+        Entries.Value = SortEntries(Entries.Peek(), next);
+    }
+
+    public static string SortLabel(FolderSort sort) => sort switch
+    {
+        FolderSort.DateNewest => "按日期",
+        FolderSort.Name => "按名称",
+        FolderSort.SizeLargest => "按大小",
+        _ => "按格式",
+    };
+
+    private static IReadOnlyList<MediaEntry> SortEntries(IReadOnlyList<MediaEntry> entries, FolderSort sort)
+    {
+        IEnumerable<MediaEntry> q = sort switch
+        {
+            FolderSort.Name => entries.OrderBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
+            FolderSort.SizeLargest => entries.OrderByDescending(e => e.Item.SizeBytes).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
+            FolderSort.Type => entries.OrderBy(e => e.Item.Extension, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
+            _ => entries.OrderByDescending(e => e.Item.ModifiedUtc).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
+        };
+        return q.ToArray();
+    }
+
+    public async Task OpenSingleFileAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        var item = MediaItem.FromPath(path, Path.GetFileName(Path.GetDirectoryName(path)));
+        await LoadItemsAsync([item], LibrarySource.Picked, "已选择", Path.GetDirectoryName(path), enterFirst: true);
+    }
+
+    /// <summary>Cold-start entry: explicit path argument, or the user's Pictures folder when available.</summary>
+    public async Task LoadInitialAsync(string? argument)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(argument))
+            {
+                if (Directory.Exists(argument)) { await LoadFolderAsync(argument); return; }
+                if (File.Exists(argument)) { await OpenSingleFileAsync(argument); return; }
+            }
+            var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (!string.IsNullOrWhiteSpace(pictures) && Directory.Exists(pictures))
+            {
+                await LoadFolderAsync(pictures);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast("启动加载失败：" + Short(ex.Message, 80));
+        }
+    }
+
+    public async Task ShowFavoritesAsync()
+    {
+        var list = Favorites.Peek().Where(File.Exists).Select(p => MediaItem.FromPath(p)).ToArray();
+        await LoadItemsAsync(list, LibrarySource.Favorites, "收藏", null, false);
+        if (list.Length == 0) Toast("还没有收藏：在查看器中点击 ♥ 收藏图片");
+    }
+
+    public async Task ShowRecentAsync()
+    {
+        var list = Recents.Peek().Where(File.Exists).Select(p => MediaItem.FromPath(p)).ToArray();
+        await LoadItemsAsync(list, LibrarySource.Recent, "最近查看", null, false);
+    }
+
+    public void GoLibrary()
+    {
+        CancelScan();
+        ResetForLibrary();
+    }
+
+    // ------------------------------------------------------------------ pickers / Android SAF
+
+    private static FilePickerFileType BuildImageFilter()
+    {
+        var filter = new FilePickerFileType("图片");
+        filter.MimeTypes.Add("image/*");
+        foreach (var ext in FormatCatalog.AllExtensions) filter.Patterns.Add("*." + ext);
+        return filter;
+    }
+
+    public async Task OpenFolderPickerAsync(PlatformServices platform)
+    {
+        try
+        {
+            var options = new FilePickerOptions { Title = "打开图片文件夹" };
+            var result = await platform.Files.PickFolderAsync(options).ConfigureAwait(false);
+            if (result.Status == PickerStatus.Cancelled) return;
+            if (result.IsOk && result.Value is { } folder)
+            {
+                var path = folder.Path;
+                if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                {
+                    Post(() => _ = LoadFolderAsync(path));
+                    return;
+                }
+                // SAF tree folder (Android): enumerate through the platform storage abstraction.
+                var files = await folder.GetFilesAsync().ConfigureAwait(false);
+                var picked = new List<MediaItem>();
+                foreach (var file in files)
+                {
+                    var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
+                    if (!FormatCatalog.IsKnownExtension(ext)) continue;
+                    picked.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
+                }
+                Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name, null, false));
+                return;
+            }
+            if (result.Status == PickerStatus.Unsupported)
+            {
+                Toast("此平台不支持选择文件夹，请改用“选择图片”");
+                return;
+            }
+            if (result.Status == PickerStatus.Failed) Toast("打开文件夹失败：" + Short(result.Error?.Message ?? "", 80));
+        }
+        catch (Exception ex)
+        {
+            Toast("打开文件夹失败：" + Short(ex.Message, 80));
+        }
+    }
+
+    public async Task OpenFilesPickerAsync(PlatformServices platform)
+    {
+        try
+        {
+            var options = new FilePickerOptions { Title = "选择图片", AllowMultiple = true };
+            options.FileTypes.Add(BuildImageFilter());
+            var result = await platform.Files.PickFilesAsync(options).ConfigureAwait(false);
+            if (result.Status == PickerStatus.Cancelled) return;
+            if (!result.IsOk || result.Value is null || result.Value.Count == 0)
+            {
+                if (result.Status == PickerStatus.Unsupported) Toast("当前平台不支持文件选择器");
+                else if (result.Status == PickerStatus.Failed) Toast("选择图片失败：" + Short(result.Error?.Message ?? "", 80));
+                return;
+            }
+            var items = new List<MediaItem>();
+            foreach (var file in result.Value)
+            {
+                var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
+                if (ext.Length > 0 && !FormatCatalog.IsKnownExtension(ext))
+                {
+                    // Still accept it: content sniffing is authoritative for picked files.
+                }
+                items.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
+            }
+            Post(() => _ = LoadItemsAsync(items, LibrarySource.Picked, "已选择", null, enterFirst: true));
+        }
+        catch (Exception ex)
+        {
+            Toast("选择图片失败：" + Short(ex.Message, 80));
+        }
+    }
+
+    private static async Task<MediaItem> CreatePickedItemAsync(StorageFile file)
+    {
+        long size = 0;
+        try { size = await file.GetSizeAsync().ConfigureAwait(false); } catch { size = 0; }
+        var name = string.IsNullOrWhiteSpace(file.Name) ? "未命名图片" : file.Name;
+        var ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
+        var path = file.Path ?? "";
+        bool realFile = false;
+        DateTime modified = DateTime.UtcNow;
+        try
+        {
+            realFile = !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+            if (realFile)
+            {
+                if (size <= 0) size = new FileInfo(path).Length;
+                modified = File.GetLastWriteTimeUtc(path);
+            }
+        }
+        catch { realFile = false; }
+        var id = realFile ? path : "picked:" + Guid.NewGuid().ToString("N");
+        return new MediaItem
+        {
+            Id = id,
+            Name = name,
+            Location = realFile ? path : (string.IsNullOrWhiteSpace(path) ? name : path),
+            FilePath = realFile ? path : null,
+            Extension = ext,
+            SizeBytes = Math.Max(0, size),
+            ModifiedUtc = modified,
+            FolderName = "已选择",
+            OpenReadAsync = async _ => await file.OpenReadAsync().ConfigureAwait(false),
+            CanDelete = false,
+        };
+    }
+
+    // ------------------------------------------------------------------ viewer actions
+
+    public void EnterViewer(int index)
+    {
+        var entries = Entries.Peek();
+        if (index < 0 || index >= entries.Count) return;
+        CancelScan();
+        ActiveIndex.Value = index;
+        SelectedId.Value = entries[index].Item.Id;
+        SidebarOpen.Value = false;
+        InfoOpen.Value = PicasaApplication.AutoOpenInfo;
+        Screen.Value = AppScreen.Viewer;
+        _ = SelectIndexAsync(index, force: true);
+    }
+
+    public void SelectFromGrid(string id)
+    {
+        SelectedId.Value = id;
+    }
+
+    public Task SelectIndexAsync(int index, bool force = false)
+    {
+        var entries = Entries.Peek();
+        if (index < 0 || index >= entries.Count) return Task.CompletedTask;
+        if (!force && index == ActiveIndex.Peek() && Screen.Peek() == AppScreen.Viewer && Phase.Peek() is DocumentPhase.Ready or DocumentPhase.Loading)
+            return Task.CompletedTask;
+        ActiveIndex.Value = index;
+        LoadActive();
+        return Task.CompletedTask;
+    }
+
+    public void Next() => _ = SelectIndexAsync(ActiveIndex.Peek() + 1, true);
+    public void Previous() => _ = SelectIndexAsync(ActiveIndex.Peek() - 1, true);
+
+    public void GoFirst() => _ = SelectIndexAsync(0, true);
+    public void GoLast() => _ = SelectIndexAsync(Entries.Peek().Count - 1, true);
+
+    public void RetryActive() => LoadActive();
+
+    public void ToggleFavoriteCurrent()
+    {
+        var item = ActiveItem();
+        if (item is not null) ToggleFavorite(item);
+    }
+
+    public MediaItem? ActiveItem()
+    {
+        var e = Entries.Peek();
+        int i = ActiveIndex.Peek();
+        return i >= 0 && i < e.Count ? e[i].Item : null;
+    }
+
+    public void LoadActive()
+    {
+        var entries = Entries.Peek();
+        int index = ActiveIndex.Peek();
+        if (index < 0 || index >= entries.Count) return;
+        var item = entries[index].Item;
+        StopDocumentWork();
+        int gen = ++_docGen;
+        var cts = new CancellationTokenSource();
+        _docCts = cts;
+        var ct = cts.Token;
+        Phase.Value = DocumentPhase.Loading;
+        DocumentError.Value = "";
+        FrameNote.Value = "";
+        CurrentFrameIndex.Value = 0;
+        ActiveHeader.Value = entries[index].Header;
+        ActiveExif.Value = entries[index].Exif;
+        TrackRecent(item);
+
+        var placeholder = _thumbnails.TryGetCached(item, AppLimits.StripThumbEdge) ?? _thumbnails.TryGetCached(item, AppLimits.GridThumbEdge);
+        Stage.SetEmpty(placeholder);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var scan = await _codec.InspectAsync(item, readMetadata: true, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (!scan.IsOk || scan.Header is null) throw new InvalidDataException(scan.Error ?? "无法读取图片信息");
+                var header = scan.Header;
+                Bitmap? bmp;
+                int bw, bh;
+                DecodedImage? decoded = null;
+                if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1)
+                {
+                    // The animation player supplies frame 0; use the full decode for an immediate first frame as well.
+                    decoded = await _codec.DecodeFrameAsync(item, 0, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
+                    bmp = BitmapUtil.FromDecoded(decoded); bw = decoded.Width; bh = decoded.Height;
+                }
+                else
+                {
+                    decoded = await _codec.DecodeFrameAsync(item, 0, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
+                    bmp = BitmapUtil.FromDecoded(decoded); bw = decoded.Width; bh = decoded.Height;
+                }
+                ct.ThrowIfCancellationRequested();
+                Post(() =>
+                {
+                    if (gen != _docGen || ct.IsCancellationRequested) return;
+                    ActiveHeader.Value = header;
+                    ActiveExif.Value = scan.Exif;
+                    FrameNote.Value = decoded.WasDownscaled ? BuildDownscaleNote(decoded, header) : (decoded.Note ?? "");
+                    Stage.SetImage(bmp, bw, bh, placeholder: false);
+                    Phase.Value = DocumentPhase.Ready;
+                    CurrentFrameIndex.Value = 0;
+                    if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
+                    else IsAnimationPlaying.Value = false;
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Post(() =>
+                {
+                    if (gen != _docGen || ct.IsCancellationRequested) return;
+                    Phase.Value = DocumentPhase.Error;
+                    DocumentError.Value = FriendlyError(item, ex);
+                    IsAnimationPlaying.Value = false;
+                    Stage.SetEmpty(Stage.Bitmap);
+                });
+            }
+        }, ct);
+    }
+
+    private static string BuildDownscaleNote(DecodedImage decoded, ImageHeader header)
+    {
+        var msg = $"为控制内存，显示分辨率已降采样到 {decoded.Width}×{decoded.Height}";
+        if (decoded.ScaleDenominator > 1) msg += $"（1/{decoded.ScaleDenominator}）";
+        if (decoded.ToneMapped) msg += "；HDR/浮点已色调映射到 SDR";
+        return msg;
+    }
+
+    private static string FriendlyError(MediaItem item, Exception ex)
+    {
+        if (ex is NotSupportedException or PlatformNotSupportedException)
+        {
+            if (FormatCatalog.IdFromExtension(item.Extension) == "heif" || item.Extension is "heic" or "heif")
+                return CodecBootstrapper.HeifAvailable ? "此 HEIC 变体暂不支持（仅支持 HEVC 静态图）" : "HEIC 解码组件未启用";
+            return "当前版本不支持此图片格式";
+        }
+        if (ex is InvalidDataException) return "图片数据损坏或格式不受支持：" + Short(ex.Message, 140);
+        if (ex is FileNotFoundException or DirectoryNotFoundException) return "找不到文件，它可能已被移动或删除";
+        if (ex is UnauthorizedAccessException) return "没有读取该文件的权限";
+        if (ex is IOException) return "读取失败：" + Short(ex.Message, 100);
+        if (ex is OutOfMemoryException) return "图片过大，内存不足";
+        return "无法加载图片：" + Short(ex.Message, 120);
+    }
+
+    private void StartAnimation(int docGen, MediaItem item)
+    {
+        try { _animCts?.Cancel(); } catch { }
+        _animCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _animCts = cts;
+        var ct = cts.Token;
+        int agen = ++_animGen;
+        IsAnimationPlaying.Value = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _codec.PlayAnimationAsync(item, AppLimits.AnimationPixels, frame =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    var bmp = BitmapUtil.FromDecoded(frame.Image);
+                    Post(() =>
+                    {
+                        if (agen != _animGen || docGen != _docGen || ct.IsCancellationRequested) return;
+                        Stage.SetAnimationFrame(bmp, frame.Image.Width, frame.Image.Height);
+                        CurrentFrameIndex.Value = frame.Index;
+                    });
+                }, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Post(() =>
+                {
+                    if (agen != _animGen || docGen != _docGen) return;
+                    IsAnimationPlaying.Value = false;
+                    Toast("动画播放中断：" + Short(ex.Message, 80));
+                });
+            }
+        }, ct);
+    }
+
+    public void ToggleAnimationPlayback()
+    {
+        var header = ActiveHeader.Peek();
+        if (header is null || header.FrameKind != FrameKind.Animation || header.FrameCount <= 1) return;
+        if (IsAnimationPlaying.Peek())
+        {
+            try { _animCts?.Cancel(); } catch { }
+            _animGen++;
+            IsAnimationPlaying.Value = false;
+        }
+        else
+        {
+            StartAnimation(_docGen, ActiveEntryItem());
+        }
+    }
+
+    private MediaItem ActiveEntryItem()
+    {
+        var e = Entries.Peek();
+        int i = ActiveIndex.Peek();
+        return e[Math.Clamp(i, 0, e.Count - 1)].Item;
+    }
+
+    public void ChangeFrame(int delta)
+    {
+        var header = ActiveHeader.Peek();
+        if (header is null || header.FrameCount <= 1 || header.FrameKind == FrameKind.Animation) return;
+        int current = CurrentFrameIndex.Peek();
+        int next = Math.Clamp(current + delta, 0, header.FrameCount - 1);
+        if (next == current) return;
+        CurrentFrameIndex.Value = next;
+        try { _frameCts?.Cancel(); } catch { }
+        _frameCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _frameCts = cts;
+        var ct = cts.Token;
+        int fgen = ++_frameGen;
+        int docGen = _docGen;
+        var item = ActiveEntryItem();
+        Phase.Value = DocumentPhase.Loading;
+        DocumentError.Value = "";
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var decoded = await _codec.DecodeFrameAsync(item, next, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
+                var bmp = BitmapUtil.FromDecoded(decoded);
+                Post(() =>
+                {
+                    if (fgen != _frameGen || docGen != _docGen || ct.IsCancellationRequested) return;
+                    FrameNote.Value = decoded.WasDownscaled ? BuildDownscaleNote(decoded, header) : (decoded.Note ?? "");
+                    Stage.SetImage(bmp, decoded.Width, decoded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes);
+                    Phase.Value = DocumentPhase.Ready;
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Post(() =>
+                {
+                    if (fgen != _frameGen || docGen != _docGen) return;
+                    Phase.Value = DocumentPhase.Error;
+                    DocumentError.Value = FriendlyError(item, ex);
+                });
+            }
+        }, ct);
+    }
+
+    public void Shutdown()
+    {
+        CancelScan();
+        _docGen++;
+        _animGen++;
+        StopDocumentWork();
+        Stage.Detach();
+    }
+
+    private static string Short(string s, int max) => string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s[..max] + "…";
+}

@@ -343,7 +343,7 @@ public sealed class ImageCodecService
 
     public async Task<DecodedImage> DecodeFrameAsync(MediaItem item, int frameIndex, long maxPixels, CancellationToken ct = default)
     {
-        maxPixels = Math.Max(1_000_000, maxPixels);
+        maxPixels = Math.Max(65_536, maxPixels);
         return await Task.Run(async () =>
         {
             using var lease = await OpenLeaseAsync(item, ct).ConfigureAwait(false);
@@ -456,7 +456,7 @@ public sealed class ImageCodecService
     /// </summary>
     public async Task PlayAnimationAsync(MediaItem item, long maxPixels, Action<AnimationFrame> onFrame, CancellationToken ct)
     {
-        maxPixels = Math.Max(1_000_000, maxPixels);
+        maxPixels = Math.Max(65_536, maxPixels);
         using var lease = await OpenLeaseAsync(item, ct).ConfigureAwait(false);
         var decoder = lease.Decoder;
         int count = decoder.FrameCount;

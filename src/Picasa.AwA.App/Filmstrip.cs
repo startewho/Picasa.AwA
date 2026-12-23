@@ -1,0 +1,396 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.UI;
+using Picasa.AwA.Core;
+
+namespace Picasa.AwA.App;
+
+/// <summary>
+/// Virtualized Picasa-style preview strip. Thumbnails and selection chrome are painted directly on a
+/// DrawingSurface; scrolling, hit testing and thumbnail arrivals never rebuild the component tree.
+/// </summary>
+internal sealed class Filmstrip : Component
+{
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Action<DrawingSurfacePaintContext> _paint;
+    private readonly Action<PointerEvent> _pointerDown;
+    private readonly Action<PointerEvent> _pointerMove;
+    private readonly Action<PointerEvent> _pointerUp;
+    private readonly Action<PointerEvent> _pointerCancel;
+    private readonly Action<WheelEvent> _wheel;
+    private readonly Action<Rect, float> _boxChanged;
+
+    private AppStore? _store;
+    private DrawingSurfaceElement? _surface;
+    private IReadOnlyList<MediaEntry> _entries = Array.Empty<MediaEntry>();
+    private readonly Dictionary<string, Bitmap> _bitmaps = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _failed = new(StringComparer.Ordinal);
+    private CancellationTokenSource _loadCts = new();
+    private bool _attached;
+    private bool _hasLayout;
+    private double _width;
+    private double _height;
+    private double _scrollX;
+    private int _activeIndex = -1;
+    private double _cellW = 90;
+    private double _cellH = 104;
+    private double _gap = 10;
+    private double _padX = 14;
+    private double _padY = 10;
+    private long _dragPointer = -1;
+    private double _downX;
+    private double _downScrollX;
+    private bool _moved;
+    private int _downIndex = -1;
+    private int _lastLoadFirst = -1;
+    private int _lastLoadLast = -2;
+
+    public Filmstrip()
+    {
+        _paint = OnPaint;
+        _pointerDown = OnPointerDown;
+        _pointerMove = OnPointerMove;
+        _pointerUp = OnPointerUp;
+        _pointerCancel = OnPointerCancel;
+        _wheel = OnWheel;
+        _boxChanged = OnContentBoxChanged;
+    }
+
+    private double Stride => _cellW + _gap;
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _attached = true;
+        _surface = _surfaceRef.Current as DrawingSurfaceElement;
+    }
+
+    protected override void OnUnmount()
+    {
+        _attached = false;
+        try { _loadCts.Cancel(); } catch { }
+        _loadCts.Dispose();
+        if (_surface is not null && _dragPointer >= 0)
+        {
+            try { _surface.ReleasePointerCapture(_dragPointer); } catch { }
+        }
+        _dragPointer = -1;
+        _bitmaps.Clear();
+        _loading.Clear();
+        _failed.Clear();
+        base.OnUnmount();
+    }
+
+    protected override Node Build()
+    {
+        var store = Use<AppStore>();
+        _store = store;
+        _entries = store.Entries.Value;
+        _activeIndex = store.ActiveIndex.Value;
+        UseEffect(() =>
+        {
+            ResetForEntries();
+            return (Action?)null;
+        }, _entries);
+        UseEffect(() =>
+        {
+            if (_hasLayout) CenterOnActive();
+            LoadVisible(force: true);
+            InvalidateStrip();
+            return (Action?)null;
+        }, _activeIndex);
+        return new Div
+        {
+            Class = "filmstrip",
+            Children =
+            [
+                new DrawingSurface
+                {
+                    Ref = _surfaceRef,
+                    Class = "filmstrip-canvas",
+                    TabIndex = 0,
+                    Draw = _paint,
+                    ClipToBounds = true,
+                    OnPointerDown = _pointerDown,
+                    OnPointerMove = _pointerMove,
+                    OnPointerUp = _pointerUp,
+                    OnPointerCancel = _pointerCancel,
+                    OnWheel = _wheel,
+                    OnContentBoxChanged = _boxChanged,
+                },
+            ],
+        };
+    }
+
+    private void ResetForEntries()
+    {
+        try { _loadCts.Cancel(); } catch { }
+        _loadCts.Dispose();
+        _loadCts = new CancellationTokenSource();
+        _bitmaps.Clear();
+        _loading.Clear();
+        _failed.Clear();
+        _scrollX = 0;
+        _lastLoadFirst = -1;
+        _lastLoadLast = -2;
+        _downIndex = -1;
+        _dragPointer = -1;
+        _moved = false;
+        if (_hasLayout) CenterOnActive();
+        LoadVisible(force: true);
+        InvalidateStrip();
+    }
+
+    private void OnContentBoxChanged(Rect box, float scale)
+    {
+        if (!_attached) return;
+        double w = box.Width, h = box.Height;
+        if (w <= 0 || h <= 0) return;
+        bool changed = !_hasLayout || Math.Abs(w - _width) > 0.5 || Math.Abs(h - _height) > 0.5;
+        if (!changed) return;
+        _width = w;
+        _height = h;
+        bool compact = w < 640;
+        _padX = compact ? 10 : 14;
+        _padY = compact ? 8 : 10;
+        _gap = compact ? 7 : 10;
+        _cellW = compact ? 68 : 90;
+        _cellH = Math.Max(40, h - _padY * 2);
+        _hasLayout = true;
+        CenterOnActive();
+        LoadVisible(force: true);
+        InvalidateStrip();
+    }
+
+    private double MaxScroll
+    {
+        get
+        {
+            int count = _entries.Count;
+            if (count == 0) return 0;
+            double content = _padX * 2 + count * _cellW + (count - 1) * _gap;
+            return Math.Max(0, content - _width);
+        }
+    }
+
+    private void CenterOnActive()
+    {
+        if (!_hasLayout) return;
+        if (_activeIndex < 0 || _activeIndex >= _entries.Count)
+        {
+            _scrollX = Math.Clamp(_scrollX, 0, MaxScroll);
+            return;
+        }
+        double target = _padX + _activeIndex * Stride + _cellW / 2.0 - _width / 2.0;
+        _scrollX = Math.Clamp(target, 0, MaxScroll);
+    }
+
+    private void ScrollTo(double x)
+    {
+        _scrollX = Math.Clamp(x, 0, MaxScroll);
+    }
+
+    private void InvalidateStrip() => _surface?.InvalidatePaint();
+
+    private int HitTest(double localX)
+    {
+        if (!_hasLayout || _entries.Count == 0) return -1;
+        double pos = localX + _scrollX - _padX;
+        if (pos < 0) return -1;
+        int index = (int)Math.Floor(pos / Stride);
+        if (index < 0 || index >= _entries.Count) return -1;
+        double within = pos - index * Stride;
+        return within <= _cellW ? index : -1;
+    }
+
+    private void GetRange(int extra, out int first, out int last)
+    {
+        int count = _entries.Count;
+        if (!_hasLayout || count == 0 || _width <= 0)
+        {
+            first = 1;
+            last = 0;
+            return;
+        }
+        first = Math.Max(0, (int)Math.Floor((_scrollX - _padX) / Stride) - extra);
+        last = Math.Min(count - 1, (int)Math.Floor((_scrollX + _width - _padX) / Stride) + extra);
+    }
+
+    private void LoadVisible(bool force = false)
+    {
+        if (!_attached || !_hasLayout || _store is null) return;
+        GetRange(4, out int first, out int last);
+        if (!force && first == _lastLoadFirst && last == _lastLoadLast) return;
+        _lastLoadFirst = first;
+        _lastLoadLast = last;
+        if (first > last) return;
+        for (int i = first; i <= last; i++)
+        {
+            var entry = _entries[i];
+            var item = entry.Item;
+            if (_bitmaps.ContainsKey(item.Id) || _loading.Contains(item.Id) || _failed.Contains(item.Id)) continue;
+            if (entry.Error is not null && entry.Header is null)
+            {
+                if (item.FilePath is not null || item.OpenReadAsync is not null) { /* still try: scan error may be unrelated */ }
+            }
+            _loading.Add(item.Id);
+            StartLoad(item.Id, item, _loadCts.Token);
+        }
+    }
+
+    private void StartLoad(string id, MediaItem item, CancellationToken ct)
+    {
+        var store = _store;
+        if (store is null) return;
+        _ = Task.Run(async () =>
+        {
+            Bitmap? bmp = null;
+            try { bmp = await store.Thumbnails.LoadAsync(item, AppLimits.StripThumbEdge, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            catch { bmp = null; }
+            if (ct.IsCancellationRequested) return;
+            store.Post(() =>
+            {
+                if (!_attached || ct.IsCancellationRequested) return;
+                _loading.Remove(id);
+                if (bmp is null) _failed.Add(id);
+                else if (!_bitmaps.ContainsKey(id)) _bitmaps[id] = bmp;
+                InvalidateStrip();
+            });
+        }, ct);
+    }
+
+    // ------------------------------------------------------------------ input
+
+    private void OnPointerDown(PointerEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
+        _surface.Focus();
+        var rect = _surface.GetBoundingClientRect();
+        _downIndex = HitTest(e.Position.X - rect.Left);
+        _dragPointer = e.PointerId;
+        _downX = e.Position.X;
+        _downScrollX = _scrollX;
+        _moved = false;
+        _surface.SetPointerCapture(e.PointerId);
+    }
+
+    private void OnPointerMove(PointerEvent e)
+    {
+        if (e.PointerId != _dragPointer || _dragPointer < 0) return;
+        double dx = e.Position.X - _downX;
+        if (!_moved && Math.Abs(dx) < 5) return;
+        _moved = true;
+        ScrollTo(_downScrollX - dx);
+        LoadVisible();
+        InvalidateStrip();
+    }
+
+    private void OnPointerUp(PointerEvent e)
+    {
+        if (e.PointerId != _dragPointer || _dragPointer < 0) return;
+        if (_surface is not null)
+        {
+            try { _surface.ReleasePointerCapture(e.PointerId); } catch { }
+        }
+        bool moved = _moved;
+        int index = _downIndex;
+        _dragPointer = -1;
+        _moved = false;
+        _downIndex = -1;
+        if (!moved && index >= 0 && index < _entries.Count && _store is not null)
+        {
+            _ = _store.SelectIndexAsync(index, force: false);
+        }
+    }
+
+    private void OnPointerCancel(PointerEvent e)
+    {
+        if (e.PointerId != _dragPointer) return;
+        _dragPointer = -1;
+        _moved = false;
+        _downIndex = -1;
+    }
+
+    private void OnWheel(WheelEvent e)
+    {
+        if (_entries.Count == 0 || !_hasLayout) return;
+        double delta = Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY) ? e.DeltaX : e.DeltaY;
+        if (delta == 0) return;
+        ScrollTo(_scrollX + delta);
+        LoadVisible();
+        InvalidateStrip();
+        e.PreventDefault();
+    }
+
+    // ------------------------------------------------------------------ painting
+
+    private void OnPaint(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var box = ctx.ContentBox;
+        dc.FillRect(box, Color.FromRgb(13, 15, 19));
+        if (!_hasLayout || _entries.Count == 0) return;
+
+        float ox = box.Left, oy = box.Top;
+        GetRange(1, out int first, out int last);
+        for (int i = first; i <= last; i++)
+        {
+            double x = ox + _padX + i * Stride - _scrollX;
+            double y = oy + _padY;
+            double w = _cellW, h = _cellH;
+            if (x + w < ox - 2 || x > ox + _width + 2) continue;
+            bool active = i == _activeIndex;
+            var entry = _entries[i];
+            string id = entry.Item.Id;
+            var cell = new Rect((float)x, (float)y, (float)w, (float)h);
+            dc.FillRect(cell, active ? Color.FromRgb(27, 36, 51) : Color.FromRgb(21, 24, 30));
+
+            const float inset = 4f;
+            var inner = new Rect((float)x + inset, (float)y + inset, (float)w - inset * 2, (float)h - inset * 2);
+            if (_bitmaps.TryGetValue(id, out var bmp) && bmp.Width > 0 && bmp.Height > 0)
+            {
+                double s = Math.Min(inner.Width / bmp.Width, inner.Height / bmp.Height);
+                double dw = bmp.Width * s, dh = bmp.Height * s;
+                var dest = new Rect((float)(inner.X + (inner.Width - dw) / 2.0), (float)(inner.Y + (inner.Height - dh) / 2.0), (float)dw, (float)dh);
+                dc.DrawImage(bmp, dest, ImageSampling.Linear);
+            }
+            else
+            {
+                bool failed = _failed.Contains(id) || entry.Error is not null;
+                var glyph = failed ? Color.FromRgb(158, 82, 93) : Color.FromRgb(57, 65, 79);
+                float cx = (float)(x + w / 2.0), cy = (float)(y + h / 2.0);
+                dc.FillRect(new Rect(cx - 11, cy - 8, 22, 16), glyph);
+                dc.FillRect(new Rect(cx - 7, cy - 4, 6, 6), Color.FromRgb(20, 23, 29));
+                dc.FillRect(new Rect(cx + 2, cy + 1, 8, 5), Color.FromRgb(20, 23, 29));
+            }
+
+            // Status dot / corner badge.
+            Color? dot = null;
+            var hdr = entry.Header;
+            if (_failed.Contains(id) || (entry.Error is not null && hdr is null)) dot = Color.FromRgb(232, 98, 112);
+            else if (hdr is { FrameKind: FrameKind.Animation }) dot = Color.FromRgb(110, 168, 255);
+            else if (hdr is { FrameCount: > 1 } && hdr.FrameKind != FrameKind.Animation) dot = Color.FromRgb(244, 183, 84);
+            else if (hdr is { IsHdr: true }) dot = Color.FromRgb(179, 138, 255);
+            if (dot is { } dotColor) dc.FillCircle(new Point((float)(x + w - 9), (float)(y + 9)), 3.2f, dotColor);
+
+            if (active)
+            {
+                var accent = Color.FromRgb(95, 156, 255);
+                const float t = 2f;
+                dc.FillRect(new Rect((float)x, (float)y, (float)w, t), accent);
+                dc.FillRect(new Rect((float)x, (float)(y + h - t), (float)w, t), accent);
+                dc.FillRect(new Rect((float)x, (float)y, t, (float)h), accent);
+                dc.FillRect(new Rect((float)(x + w - t), (float)y, t, (float)h), accent);
+            }
+        }
+    }
+}

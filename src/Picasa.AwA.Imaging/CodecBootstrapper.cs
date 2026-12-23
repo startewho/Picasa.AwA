@@ -1,5 +1,8 @@
 using System;
 using Sdcb.SimdCodecs;
+#if PICASA_ENABLE_HEIF
+using Sdcb.SimdCodecs.Heif;
+#endif
 
 namespace Picasa.AwA.Imaging;
 

@@ -1,0 +1,83 @@
+using System;
+using AwA.Arc;
+using AwAUI.Platform;
+using AwAUI.UI;
+
+namespace Picasa.AwA.App;
+
+internal sealed class LibraryTopBar : Component
+{
+    protected override Node Build()
+    {
+        var store = Use<AppStore>();
+        var platform = Platform;
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+
+        var searchBox = new Div
+        {
+            Class = "search-box",
+            Children =
+            [
+                new Icon(ArcIcons.Search) { Size = "15px" },
+                new AwAUI.UI.Input
+                {
+                    Class = "search-input",
+                    Value = store.SearchQuery.Value,
+                    Placeholder = "搜索文件名…",
+                    InputType = "search",
+                    AutoCorrect = "off",
+                    AutoCapitalize = "off",
+                    OnInput = e => store.SetSearch(e.Value),
+                },
+            ],
+        };
+
+        return new Div
+        {
+            Class = "topbar",
+            Children =
+            [
+                Ui.IconButton(ArcIcons.Menu, "文件夹与图库", _ => store.SidebarOpen.Value = true, size: "20px", extraClass: "mobile-only"),
+                new Div
+                {
+                    Class = "brand",
+                    Children =
+                    [
+                        new Div { Class = "brand-mark", Children = [new Icon(ArcIcons.Image) { Size = "18px" }] },
+                        new Div
+                        {
+                            Class = "brand-text",
+                            Children =
+                            [
+                                new Text("Picasa.AwA") { Class = "brand-title" },
+                                new Text("照片查看器") { Class = "brand-subtitle" },
+                            ],
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "desktop-only",
+                    Children =
+                    [
+                        Ui.TextButton(mobile ? "选择图片" : "打开文件夹", mobile ? ArcIcons.FilePlus : ArcIcons.FolderOpen, e =>
+                        {
+                            if (mobile) _ = store.OpenFilesPickerAsync(platform);
+                            else _ = store.OpenFolderPickerAsync(platform);
+                        }, variant: "soft"),
+                    ],
+                },
+                searchBox,
+                new Div { Class = "topbar-spacer" },
+                new Div
+                {
+                    Class = "topbar-group desktop-only",
+                    Children =
+                    [
+                        Ui.IconButton(ArcIcons.FilePlus, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
+                    ],
+                },
+            ],
+        };
+    }
+}

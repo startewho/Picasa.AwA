@@ -1,0 +1,178 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using AwA.Arc;
+using AwAUI.Graphics;
+using AwAUI.UI;
+using Picasa.AwA.Core;
+
+namespace Picasa.AwA.App;
+
+internal sealed class GridCell : Component
+{
+    public MediaEntry Entry { get; set; } = null!;
+    public int Width { get; set; } = 180;
+    public int FrameWidth { get; set; } = 168;
+    public int FrameHeight { get; set; } = 126;
+    public bool Selected { get; set; }
+    public Action<MediaEntry>? OnSelect { get; set; }
+    public Action<MediaEntry>? OnOpen { get; set; }
+
+    private readonly State<Bitmap?> _bitmap = new((Bitmap?)null);
+    private readonly State<bool> _failed = new(false);
+    private AppStore? _store;
+    private CancellationTokenSource? _cts;
+    private bool _alive;
+    private string? _loadedId;
+
+    protected override bool PropsEqual(Component other) =>
+        other is GridCell c
+        && ReferenceEquals(c.Entry, Entry)
+        && c.Width == Width && c.FrameWidth == FrameWidth && c.FrameHeight == FrameHeight
+        && c.Selected == Selected
+        && Equals(c.OnSelect, OnSelect) && Equals(c.OnOpen, OnOpen);
+
+    protected override void AdoptProps(Component other)
+    {
+        var c = (GridCell)other;
+        Entry = c.Entry;
+        Width = c.Width;
+        FrameWidth = c.FrameWidth;
+        FrameHeight = c.FrameHeight;
+        Selected = c.Selected;
+        OnSelect = c.OnSelect;
+        OnOpen = c.OnOpen;
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _alive = true;
+        StartLoad();
+    }
+
+    protected override void OnUnmount()
+    {
+        _alive = false;
+        try { _cts?.Cancel(); } catch { }
+        _cts?.Dispose();
+        _cts = null;
+        base.OnUnmount();
+    }
+
+    private void StartLoad()
+    {
+        if (Entry is null || _store is null) return;
+        _loadedId = Entry.Item.Id;
+        if (Entry.Error is not null)
+        {
+            _failed.Value = true;
+            return;
+        }
+        var cached = _store.Thumbnails.TryGetCached(Entry.Item, AppLimits.GridThumbEdge);
+        if (cached is not null)
+        {
+            _bitmap.Value = cached;
+            return;
+        }
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        var item = Entry.Item;
+        var store = _store;
+        _ = Task.Run(async () =>
+        {
+            Bitmap? bmp = null;
+            try { bmp = await store.Thumbnails.LoadAsync(item, AppLimits.GridThumbEdge, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            catch { bmp = null; }
+            if (!_alive || ct.IsCancellationRequested) return;
+            store.Post(() =>
+            {
+                if (!_alive || ct.IsCancellationRequested) return;
+                if (bmp is null) _failed.Value = true;
+                else _bitmap.Value = bmp;
+            });
+        }, ct);
+    }
+
+    protected override Node Build()
+    {
+        _store = Use<AppStore>();
+        var bmp = _bitmap.Value;
+        var failed = _failed.Value;
+        var entry = Entry;
+        var header = entry.Header;
+        var error = entry.Error;
+
+        Node media;
+        if (bmp is not null)
+        {
+            media = new Image
+            {
+                Source = ImageSource.FromBitmap(bmp),
+                Alt = entry.Item.Name,
+                Class = "tile-image",
+                Width = FrameWidth,
+                Height = FrameHeight,
+            };
+        }
+        else
+        {
+            bool isError = failed || error is not null;
+            media = new Div
+            {
+                Class = ClassValue.Cx("tile-placeholder", ("error", isError)),
+                Children = [new Icon(isError ? ArcIcons.CircleAlert : ArcIcons.Image) { Size = "24px" }],
+            };
+        }
+
+        var frameChildren = new NodeList { media };
+        var badge = BadgeFor(entry, failed);
+        if (badge is not null)
+        {
+            frameChildren.Add(new Div
+            {
+                Class = badge.Value.Class,
+                Children = [new Text(badge.Value.Text)],
+            });
+        }
+
+        var tile = new Div
+        {
+            Class = ClassValue.Cx("tile", ("selected", Selected)),
+            Role = Role.Button,
+            TabIndex = 0,
+            AriaLabel = entry.Item.Name,
+            Style = $"width:{Width}px;",
+            OnClick = e =>
+            {
+                if (e.ClickCount >= 2) OnOpen?.Invoke(entry);
+                else OnSelect?.Invoke(entry);
+            },
+            Children =
+            [
+                new Div
+                {
+                    Class = "tile-frame",
+                    Style = $"width:{FrameWidth}px; height:{FrameHeight}px;",
+                    Children = frameChildren,
+                },
+                new Text(entry.Item.Name) { Class = "tile-caption" },
+            ],
+        };
+        tile.Attributes["data-id"] = entry.Item.Id;
+        return tile;
+    }
+
+    private static (string Text, string Class)? BadgeFor(MediaEntry entry, bool failed)
+    {
+        if (entry.Error is not null || (failed && entry.Header is null)) return ("损坏", "tile-badge error");
+        var h = entry.Header;
+        if (h is null) return null;
+        if (h.FrameKind == FrameKind.Animation) return ("动图", "tile-badge");
+        if (h.FrameKind == FrameKind.Pages) return (h.FrameCount + " 页", "tile-badge");
+        if (h.FrameKind == FrameKind.IconSizes) return (h.FrameCount + " 尺寸", "tile-badge");
+        if (h.IsHdr) return ("HDR", "tile-badge hdr");
+        return null;
+    }
+}
