@@ -445,5 +445,4 @@ public sealed partial class ImageCodecService
             return PixelOps.RgbaToBgraPremultiplied(rgba, w * h);
         }
     }
-                    }
 }

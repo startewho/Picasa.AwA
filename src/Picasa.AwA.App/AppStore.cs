@@ -797,9 +797,9 @@ public sealed class AppStore
         var parts = new List<string>();
         if (result.WasDownscaled)
         {
-            parts.Add(upgraded
-                ? $"已提升清晰度：{result.Width}×{result.Height}"
-                : $"预览分辨率 {result.Width}×{result.Height}（放大时自动提升清晰度）");
+            if (upgraded) parts.Add($"已提升清晰度：{result.Width}×{result.Height}（仍受内存预算限制）");
+            else if (CanUpgrade(result)) parts.Add($"预览分辨率 {result.Width}×{result.Height}（放大时自动提升清晰度）");
+            else parts.Add($"已降采样到 {result.Width}×{result.Height}（受内存预算限制）");
         }
         if (result.ToneMapped) parts.Add("HDR/浮点已色调映射到 SDR");
         return string.Join(" · ", parts);

@@ -1,8 +1,72 @@
-# Picasa.AwA 看图软件设计稿 v0.2
+# Picasa.AwA 看图软件设计稿 v0.3
 
-> 状态：设计已落地为可运行 MVP（Windows 桌面 NativeAOT + Android 宿主 + 响应式布局）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
-> 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，不使用 `.awaui` / XAML / HTML）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位；**NativeAOT 为硬性要求**；**Android 必须支持**；**布局必须响应式**。  
-> 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，使用 AwA.Arc 的深色设计语言重新表达，不复制其素材与商标。
+> 状态：设计已落地为可运行 MVP（Windows 桌面 NativeAOT + Android NativeAOT + 响应式布局 + 自定义标题栏 + 亮/暗主题 + 低内存解码）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
+> 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，不使用 `.awaui` / XAML / HTML）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位；**NativeAOT 为硬性要求（桌面与 Android 均是）**；**Android 必须支持**；**布局必须响应式**。  
+> 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，用 AwA.Arc 的设计语言重新表达，不复制其素材与商标。
+
+---
+
+## 0. v0.3 更新：Android NativeAOT、自定义标题栏、亮色主题、低内存解码
+
+> 本节晚于 0.1–0.5 完成，覆盖其中关于 Android AOT 与内存路径的描述。
+
+### 0.6 Android NativeAOT（.NET 11）
+
+- **结论**：Android 端已改为真正的 CoreCLR NativeAOT，而不是 `0.1` 中记录的 Mono/LLVM AOT。
+- **工程配置**（`src/Picasa.AwA.Android/Picasa.AwA.Android.csproj`）：
+  - `TargetFramework=net11.0-android`（Android API 37，`Microsoft.Android.Runtime.NativeAOT.37.android-arm64/x64` 运行时包）；
+  - `PublishAot=true`、`UseMonoRuntime=false`；
+  - 移除 `RunAOTCompilation` / `AndroidEnableProfiledAot`；
+  - 共享 `Core` / `Imaging` / `App` 仍为 `net10.0` + `IsAotCompatible=true`，被 Android NativeAOT 直接静态编译。
+- **验证证据**：
+  - `dotnet build -f net11.0-android` 成功；
+  - `dotnet publish -c Release -f net11.0-android -p:AndroidPackageFormat=apk` 成功，发布日志出现 ILC 的 `Generating native code`；
+  - 解包 `com.picasaawa.viewer-Signed.apk`（约 19 MB）：`lib/arm64-v8a/libPicasa.AwA.Android.so`（约 19.7 MB）与 `lib/x86_64/libPicasa.AwA.Android.so`（约 19.75 MB），**没有** `libmonosgen` / `libmonodroid` / 托管程序集目录；`classes.dex` 仅承载 Java Activity 壳。
+  - 仍需在 Android 真机/模拟器验证启动、画面、SAF 选择器、软键盘与生命周期。
+- 说明：.NET 11 对 Android NativeAOT 标注为实验性运行时支持，发布时仍有 Java SDK 注册表路径警告（SDK 自动回退到有效 JDK，不影响构建）。
+
+### 0.7 自定义标题栏
+
+- 桌面 `ConfigureMainWindow`：`Decorations=WindowDecorations.ExtendClientArea`、`MinWidth=360`、`MinHeight=480`、`CornerPreference=Round`、`Theme` 随应用主题切换。
+- 顶栏即标题栏（`LibraryTopBar` / `ViewerTopBar` 的 `.topbar`）：
+  - 根元素 `data-window-region="caption"`：拖动、双击最大化/还原、右键系统菜单、Win11 Snap Layouts 由 AwAUI 原生命中桥接处理；
+  - 交互子元素（带 `OnClick` 的按钮/图标、输入框）自动解析为 `Client`，搜索框显式标记 `data-window-region="client"`；
+  - 新增 `WindowControls` 组件（仅桌面非 macOS 渲染）：最小化 `minimize`、最大化/还原 `maximize`、关闭 `close`，监听 `HostWindow.StateChanged` 切换最大化/还原图标；
+  - `ExtendClientArea` 保留原生圆角、阴影、边缘缩放与系统菜单，没有原生标题栏。
+- Android/iOS 不渲染窗口三键；顶栏继续作为应用栏并配合安全区留白。
+
+### 0.8 亮色 / 暗色主题（工具栏切换）
+
+- **状态与持久化**：`AppStore.IsLightTheme`（`State<bool>`）；偏好以 `THEME\tlight|dark` 写入应用数据 `lists.txt`，启动时恢复；`PicasaApplication.ForceLightTheme` 仅作无头预览/测试注入。
+- **切换入口**：图库顶栏与查看器顶栏均有太阳/月亮图标按钮（`data-label` 为“切换到亮色主题/切换到暗色主题”），点击 `AppStore.ToggleTheme()`，桌面端保留到窗口关闭。
+- **三层同步**：
+  1. **Arc**：`ArcTheme.Apply(t => (light ? t.Light() : t.Dark()).Accent(ArcAccentPreset.Blue))`，Badge、Tooltip 等 Arc 控件跟随；
+  2. **应用 CSS**：`AppStyles` 全部颜色改为 `--app-*` 变量，根容器切换 `.theme-light` 覆盖整套浅色变量（背景/表面/文字/边框/悬停/选中/徽标/遮罩/错误卡片等）；
+  3. **自绘表面与原生窗口**：`StageController.SetStageTheme` 切换舞台背景 `#0E1013 ↔ #E6E9EF` 与阴影；`Filmstrip` 按 `_lightTheme` 切换背景/单元/占位图/选中框配色并在重建时强制重绘；`PicasaShell` 通过 `UseEffect` 同步 `HostWindow.Theme = WindowTheme.Light/Dark`。
+
+### 0.9 打开图片内存优化
+
+**优化前问题**：打开 24 MP JPEG 时一次性解码至最多 4800 万像素预算，产生 `IDecodedImage` + 转换 byte[] + `Bitmap` 三份整帧像素，并叠加解码器工作缓冲；旧 `Bitmap` 依赖终结器释放；缩略图网格 512px、胶片带 256px 且缓存条目多；缩略图并发不受限。
+
+**优化措施**：
+
+| 措施 | 实现 |
+|---|---|
+| 两级解码预算 | `AppLimits.PreviewPixels`（桌面 8 MP / 移动 3 MP）用于打开；`AppLimits.DisplayPixels`（桌面 24 MP / 移动 8 MP）用于提升；图像大于预览级时提示“预览分辨率 …（放大时自动提升清晰度）” |
+| 按需提升清晰度 | `StageController` 在缩放/平移/适应变化后计算 `物理放大率 = scale × dpr / (decodedWidth / sourceWidth)`；>1.15 且 `canUpgradeDetail` 时触发 `DetailRequested`，`AppStore.UpgradeResolutionAsync` 重新解码并 `preserveView` 替换，保持缩放/平移；多页当前页同样支持 |
+| 零中间拷贝直写 Bitmap | `ImageCodecService.DecodeFrameToBitmapAsync` 通过 `options.GetOutputSize(frame.Info)` 计算输出尺寸，分配 `AwAUI.Graphics.Bitmap` 后用 `frame.CopyPixels(PixelFormat.Bgra32Premultiplied, span, stride, options)` 直接写入非托管像素；`Imaging` 仅因此新增对 `AwAUI.Graphics` 的依赖（`AllowUnsafeBlocks` 用于构造像素 Span）。HDR/浮点/尺寸不匹配（尾随 EXIF 方向的流）时才回退 `frame.Decode` + `ConvertToBgra` 并复制 |
+| 旧 Bitmap 安全释放 | `StageController` 维护 `_ownsBitmap`；替换已解码位图或动画帧时，通过 UI 时钟延迟 80ms 对旧位图调用 `Dispose()`（此时新 DisplayList 已录制、不再引用旧位图）；共享缩略图占位永不释放；`Detach` 同样退役当前自有位图 |
+| 缩略图直出与减负 | 新增 `DecodeThumbnailToBitmapAsync`：嵌入预览走小图转换，主路径直接 `CopyPixels` 到临时 Bitmap 再用 `PixelOps.ResizeBitmap` 区域平均缩到目标（无整帧 byte[]）；胶片带 256→192px、网格 512→384px；内存 LRU 条目桌面 420→220 / 移动 160→80；`ThumbnailService` 内 `SemaphoreSlim` 限制解码并发（桌面 2 / 移动 1） |
+| 动画帧 | `PlayAnimationAsync` 每帧直接解码为独立 `Bitmap` 并通过回调转移所有权；预算桌面 4 MP / 移动 1.5 MP；被取消或陈旧帧在 UI 回调中立刻 `Dispose`，正常播放的旧帧按 80ms 延迟释放 |
+
+**实测（无头预览工具，`big-24mp.jpg` 6000×4000 / 1.06 MB，查看器 1200×800，120 帧）**：
+
+| 指标 | 优化前 | 优化后 | 降幅 |
+|---|---|---|---|
+| 峰值工作集（Working Set） | 343.9 MB | **134.2 MB** | **-61.0%** |
+| 峰值私有内存（Private Bytes） | 303.6 MB | **91.4 MB** | **-69.9%** |
+
+> 以上为整个预览进程峰值（含 .NET 运行时、无头软件渲染与 UI）。新增自动化测试 `Direct_bitmap_decode_uses_budget_tiers_and_returns_bgra_bitmap`、`Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent`、`Direct_thumbnail_decode_is_small_and_bounded` 覆盖预算分级、直接 BGRA 输出、预览→100% 自动提升与缩略图尺寸。
 
 ---
 
@@ -12,11 +76,11 @@
 
 | 约束 | 设计决策 | 当前实现状态 |
 |---|---|---|
-| **必须 NativeAOT** | `Core` / `Imaging` / `App` 全部 `IsAotCompatible=true`；无反射、无 `Type.GetType`、无反射 JSON 序列化、无运行时程序集扫描；编解码器与主题均显式静态注册；持久化使用纯文本行；Debug 才引用 DevTools | 已验证 `dotnet publish src/Picasa.AwA.Desktop -c Release -r win-x64 -p:NativeAot=true` 产出可运行的 20.2 MB 原生 exe |
-| **Android 支持** | 新增 `Picasa.AwA.Android` 头项目（`net10.0-android`，`AwAUI.Android.App` / `AwAUIActivity`）；共享 `PicasaApplication` 不变；SAF 选择图片/文件夹；Content URI 通过 `OpenReadAsync` 解码；移动端更小的解码与缩略图内存预算 | `dotnet build`（Debug）与 `dotnet publish -c Release -f net10.0-android`（Release AOT，生成已签名 APK 约 16 MB）均通过；真机尚未验证（无设备/模拟器） |
+| **必须 NativeAOT** | `Core` / `Imaging` / `App` 全部 `IsAotCompatible=true`；无反射、无 `Type.GetType`、无反射 JSON 序列化、无运行时程序集扫描；编解码器与主题均显式静态注册；持久化使用纯文本行；Debug 才引用 DevTools | 已验证 `dotnet publish ... -c Release -r win-x64 -p:NativeAot=true` 产出可运行的原生 exe（约 20 MB）；桌面工程当前为 `net11.0` |
+| **Android 支持** | 新增 `Picasa.AwA.Android` 头项目（`AwAUI.Android.App` / `AwAUIActivity`）；共享 `PicasaApplication` 不变；SAF 选择图片/文件夹；Content URI 通过 `OpenReadAsync` 解码；移动端更小的解码与缩略图内存预算 | 已在 .NET 11 上改为**真正的 Android NativeAOT**（`net11.0-android` + `PublishAot=true` + `UseMonoRuntime=false`），详见 0.6；真机尚未验证（无设备/模拟器） |
 | **响应式布局** | CSS 媒体查询 + 实测尺寸驱动虚拟化 + 自绘表面 `OnContentBoxChanged` + 舞台按视口/DPR 重算适应缩放；桌面/平板/手机三档；侧栏在窄屏变为抽屉，信息面板在窄屏变为覆盖抽屉 | 已用 1440×900、1200×780、420×860@2x 无头截图及 UI 测试验证；旋转/分屏时由相同机制自动重排 |
 
-> **关于 Android 与 NativeAOT 的平台事实**：AwAUI 的 Android 宿主（`AwAUI.Android.App`）运行在 .NET for Android 上，交付形态是 Java Activity 壳 + Mono 运行时 + **Mono/LLVM AOT**（本项目在 Release 设置 `RunAOTCompilation=true`，发布日志可见全部程序集编译为 `.so`），并非桌面意义的 CoreCLR NativeAOT；AwAUI 目前只有桌面（Windows/macOS/Linux）与 HarmonyOS 使用 NativeAOT。共享层已严格满足 NativeAOT/裁剪约束，若未来 .NET for Android 支持 NativeAOT，可沿用同一套宿主接口。此差异已明确记录，不将 Android 的 Mono AOT 宣称为 NativeAOT。
+> **Android 与 NativeAOT 的最终结论**：初版曾使用 .NET 10 的 Mono/LLVM AOT；v0.3 已改用 .NET 11 Android NativeAOT 运行时包（`Microsoft.Android.Runtime.NativeAOT.37.*`），APK 内只包含原生 `libPicasa.AwA.Android.so`，不再包含 Mono 运行时或托管程序集。详细配置与证据见 0.6。
 
 ### 0.2 响应式断点（与 `AppStyles.cs` 一致）
 

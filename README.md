@@ -25,7 +25,11 @@
 |---|---|
 | ![heic info](./docs/screenshots/viewer-heic-info.png) | ![mobile viewer](./docs/screenshots/mobile-viewer.png) |
 
-> 截图由 `tools/Picasa.AwA.Preview` 在 `AwAUI.Headless` + 软件渲染后端中确定性渲染生成；无头环境没有 `HostWindow`，因此窗口控制按钮未出现在截图中，真实桌面窗口会显示右侧三键。
+真实桌面窗口（无系统标题栏；顶部即自定义标题栏，右侧为亮暗切换、选择文件、最小化、最大化、关闭）：
+
+![desktop custom titlebar](./docs/screenshots/desktop-custom-titlebar.png)
+
+> 前六张截图由 `tools/Picasa.AwA.Preview` 在 `AwAUI.Headless` + 软件渲染后端中确定性渲染生成（无头环境没有 `HostWindow`，因此不含窗口三键）；最后一张为实际运行中的 Windows 桌面窗口。
 
 ## 功能
 
