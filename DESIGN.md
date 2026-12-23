@@ -1,0 +1,629 @@
+# Picasa.AwA 看图软件设计稿 v0.1
+
+> 状态：设计阶段，尚未开始实现。  
+> 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，不使用 `.awaui` / XAML / HTML）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位。  
+> 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，使用 AwA.Arc 的深色设计语言重新表达，不复制其素材与商标。
+
+---
+
+## 1. 目标与范围
+
+### 1.1 一句话定位
+
+一个快、稳、格式覆盖广的本地图片查看器：左侧按文件夹浏览，中间大图查看，底部始终有可横向滚动的缩略图预览带（Picasa 式 filmstrip），看图时不被编辑功能干扰。
+
+### 1.2 核心目标
+
+1. **格式尽可能多**：内建支持 SimdCodecs 的全部栅格格式族，并保留可选扩展包接入 HEIC、AVIF、JXL、PSD、EXR、相机 RAW 等格式。
+2. **看图体验优先**：打开即看、平滑缩放/平移、动画与多页可看、EXIF/ICC/HDR 信息透明、出错有明确反馈。
+3. **Picasa 式信息架构**：
+   - 图库视图：左侧文件夹/收藏/最近，右侧缩略图网格（按日期分组）。
+   - 查看视图：深色舞台 + 顶部精简工具栏 + 底部缩略图预览带 + 可折叠信息面板。
+4. **大目录可用**：万级文件目录不一次性解码；网格与胶片带都虚拟化，缩略图按需加载、可取消、有磁盘缓存。
+5. **纯 C# 代码优先、跨平台、NativeAOT 友好**：共享 UI 不依赖任何平台后端；平台能力走 `Platform` 抽象。
+
+### 1.3 明确不做（v1 非目标）
+
+- 不做图片编辑：裁剪、调色、修复、文字、拼图、视频、上传分享均不在范围内。
+- 不写回原图：不修改 EXIF 方向、不覆盖保存；收藏/最近等只写入应用数据。
+- 不做 Picasa 的人脸识别、人物/地点聚类、相册同步、云图库。
+- 不做 PDF、视频、3D 模型查看器。
+- 不做完整资产管理系统；图库就是“浏览过的文件夹 + 最近 + 收藏”。
+
+---
+
+## 2. 技术基线（调研结论）
+
+截至设计时的 NuGet 版本（实施时以实际还原版本为准，并在 M0 验证）：
+
+| 依赖 | 版本 | 用途与说明 |
+|---|---|---|
+| `AwAUI.Desktop.App` | 0.3.10 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
+| `AwAUI.Arc` | 0.3.4 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；依赖 AwAUI ≥ 0.3.8，需验证与 0.3.10 组合 |
+| `Sdcb.SimdCodecs` | 2.1.0 | 内建解码门面；纯托管、SIMD、NativeAOT 兼容 |
+| `Sdcb.SimdCodecs.Heif` | 2.1.0（可选） | HEIC 解码，需显式注册；HEVC 专利需产品侧决策 |
+| `AwAUI.DevTools` | 0.3.10（仅 Debug） | 性能与重建诊断 |
+
+### 2.1 必须尊重的 AwAUI / Arc 事实
+
+- 只有 7 种内建元素；本项目的视觉树全部是 C# `Node` 对象与 Arc 组件，`Build()` 保持纯函数。
+- Arc 主题注册方式（已从 Arc Gallery 源码确认）：
+  - `Application.Initialize()` 中调用 `ArcControls.Register()`、`ArcTheme.Register()`。
+  - 根组件 `OnMount()` 中调用 `ArcTheme.Attach(Root)`，再 `ArcTheme.Apply(t => t.Dark()...)`。
+- `AwAUI.Graphics.Bitmap` 是 8 位/通道、**预乘 alpha**、非托管内存位图；后端按 `(Bitmap, Version)` 缓存 GPU 纹理。适合承载解码后的瓦片，但不适合每帧反复分配。
+- `DrawingContext.DrawImage(Bitmap, srcRect, dstRect, sampling, opacity)` 走 GPU texture quad / 软件图像采样；`DrawingSurface` 可在不重建组件的情况下用 `InvalidatePaint()` 重绘，适合自绘舞台。
+- **性能红线**：`OnPointerMove`、滚轮、16ms 定时器内不得写 `State<T>`；连续缩放/平移由控制器结构体 + `DrawingSurfaceElement.InvalidatePaint()` 驱动，只在离散事件（切换图片、手势结束、面板开关）写响应式状态。
+- Arc 的 `LightboxGallery` / `PhotoGrid` 是展示型组件，图片以已解码 `Bitmap` 传入，不做万级目录虚拟化；它们的手势、居中、弹簧交互可作为参考，但生产查看器使用自研 `ViewerStage` 与 `Filmstrip`。
+- Arc 可复用的现成组件：`Button`、`Tooltip`、`DropdownMenu` / `ContextMenu`、`Slider`、`ResizablePanels`、`ScrollArea`、`Select`、`Switch`、`Badge`、`Toast`、`Dialog`、`Breadcrumb`、`Tabs`、`VirtualizingUniformWrapPanel`；弹簧与惯性使用 Arc Core 的 `Springs` / `MotionValue` / `RubberBand` / `MomentumProjector`。
+
+### 2.2 必须尊重的 SimdCodecs 事实
+
+- `ImageDecoder.Open(string path)` 可对文件做内存映射并只读文件头；会话对象 `ImageDecoder` 不是线程安全的，每个解码任务独占一个会话并负责释放。
+- 帧语义：静态图 1 帧；GIF / WebP / APNG / AVIF 等动画帧是**已合成的完整画布**；TIFF / JBIG2 等文档帧是页；ICO / CUR 是各个尺寸条目。`IImageFrameReader` 也不是线程安全的。
+- 方向：`DecodeOptions.ApplyOrientation` 默认关闭；显示管线统一开启它，EXIF 方向只用于展示，不重复旋转。
+- 缩放：`DecodeOptions.ScaleDenominator` 接受任意 2 的幂，但原生支持因格式而异（JPEG 2/4/8，JPEG 2000 为 2 的幂，PNG/WebP 有损静态/HEIF 边解边缩，其余先全解再 box 缩小）。`TryGetClosestSize` 只报告原生尺寸。
+- 区域：`DecodeOptions.Region` 语义统一，但只有 HEIF、AVIF、TIFF、JPEG、PNG（非隔行）、WebP 有损静态是真正按需读取；其余是整幅解码后裁剪。JPEG 区域解码仍会熵解码整个码流，耗时可接近全幅。
+- 体积上限：整幅输出受单个数组 2 GB 上限限制；浮点图像没有自动 8 位投影；HDR（PQ/HLG、增益图、浮点 TIFF/PFM）必须由查看器执行色调映射。
+- 元数据：`ImageMetadata` 只透传原始 Exif / XMP / ICC；Exif 用 `ExifReader` 解析。`IccProfiles` 只提供描述、原色识别与 `WithCicp`，**没有完整 ICC 色彩管理/变换**，色彩转换需要本项目实现或接扩展。
+- 多帧不会自动全部解码；帧数 × 画布大小就是内存。动画播放必须自己按 `Duration` 调度、顺序解码、限制预取。
+- HEIC：需安装并注册 `Sdcb.SimdCodecs.Heif`；只支持 HEVC 静态图（8/10-bit、grid、irot/imir 等），不支持 alpha 辅助图、序列、HDR 增益图；PQ/HLG 不能走 8 位 `TryDecodeInto`。
+- AVIF：调研时 SimdCodecs `main` 已有 `Sdcb.SimdCodecs.Avif` 并被门面引用（静态/动画、alpha、HDR、gain map、区域解码），但已发布 2.1.0 门面包不含它，NuGet 也没有独立 `Sdcb.SimdCodecs.Avif` 包。因此 AVIF 按“升级/插件能力”处理，不写成 2.1.0 的既有能力。
+
+---
+
+## 3. 产品与交互设计
+
+### 3.1 两种主视图
+
+```text
+图库视图（Library）
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Picasa.AwA  [打开文件夹]  [搜索…]             排序▾  缩略图 ──●──  ♥  ⚙       │
+├───────────────┬──────────────────────────────────────────────────────────────┤
+│ 图库           │  2026年12月23日 · 128 张                                     │
+│  最近         │  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐               │
+│  收藏         │  │ thumb│ │ thumb│ │[GIF] │ │ thumb│ │ thumb│               │
+│ 文件夹        │  └──────┘ └──────┘ └──────┘ └──────┘ └──────┘               │
+│  ▾ 图片       │  IMG_0001.jpg ...                                            │
+│    ▸ 旅行     │  2026年12月20日 · 64 张                                       │
+│    ▸ 相机导入 │  ...                                                         │
+├───────────────┴──────────────────────────────────────────────────────────────┤
+│ 已选择 2 项 · 42.1 MB                        [在查看器中打开] [清空选择]     │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+```text
+查看视图（Viewer，Picasa 式核心体验）
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ← 图库  旅行 / 2026-12 / IMG_2048.HEIC      12 / 318    − ──●── +  适应 1:1 │
+│                                                     ♥  ⓘ  ▣  ▶放映  ⛶全屏    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   ‹                        ┌──────────────────────┐                        ›  │
+│                            │                      │                           │
+│                            │    主图 · 深灰舞台    │            ┌──────────┐   │
+│                            │  (DrawingSurface)    │            │ 信息抽屉  │   │
+│                            │                      │            │ 可折叠    │   │
+│                            └──────────────────────┘            └──────────┘   │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ◀  [t1] [t2] [t3] [t4] [t5 当前] [t6] [t7] [t8] [t9] [t10] [t11] [t12]  ▶   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ IMG_2048.HEIC · HEIC · 4032×3024 · 6.2 MB · 色彩已转换至 sRGB · 100%        │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+设计要点：
+
+- **图库**的左侧是“最近 / 收藏 / 文件夹树”；右侧是按日期分组的缩略图网格。进入查看视图时左侧栏隐藏，回到图库时恢复原滚动位置、选中项和焦点。
+- **查看视图**默认没有左栏，只有顶部命令栏、大图舞台、底部预览带、可折叠右侧信息面板。这正是 Picasa 最易识别的结构。
+- 预览带（filmstrip）是查看视图的一等公民，默认显示；可隐藏/恢复。窗口较窄时只收紧内边距，不隐藏预览带。
+
+### 3.2 图库视图
+
+- **侧栏**
+  - 最近：按最近查看时间排序，去重路径，最多保留 200 条（应用数据）。
+  - 收藏：路径 + 备注（v1 仅路径与添加时间），数据存应用数据目录，不改文件。
+  - 文件夹：懒加载目录树；点击节点加载该文件夹直接子文件（不递归），递归扫描放到“包含子文件夹”开关（P1）。
+  - 不显示系统隐藏/受保护目录；无法访问的目录显示为禁用节点，不抛异常。
+- **缩略图网格**
+  - 行窗口虚拟化；固定单元格框（约 200 DIP，可 120–320 调整），图片按比例 contain，不因加载完成改变布局。
+  - 按拍摄日期/修改日期分组（可切换排序：名称、修改时间、大小、格式、日期）；组头在滚动时吸顶（P1，可先不吸顶）。
+  - 单元格角标：动画（GIF/WebP/APNG）、多页（TIFF/JBIG2）、多尺寸图标（ICO/CUR）、HDR、加载失败；悬停显示文件名、尺寸、格式、大小。
+  - 选择：单击选择，Ctrl/Cmd 增减，Shift 连选，Ctrl+A 全选；底部栏显示数量和总大小；双击或 Enter 进入查看视图并定位到该项。
+  - 右键菜单：打开、收藏、在文件管理器中显示（`Platform.Launcher.RevealAsync`）、复制路径、复制图片、移到回收站（见 3.5）。
+  - 拖放文件/文件夹到窗口打开（P2，需平台拖放事件支持）。
+- **空状态与加载**
+  - 首次启动显示“打开文件夹”主按钮 + 最近列表（若有）；支持命令行传入文件或目录（桌面宿主）。
+  - 目录扫描显示轻量进度/不确定进度条；扫描可取消；错误文件仍保留为“损坏”条目而不是静默消失。
+
+### 3.3 查看视图
+
+**顶部栏**
+
+- 左：`← 图库`、面包屑（文件夹路径可点击回到图库对应位置）、当前文件名；长文件名中间省略。
+- 中/右：`当前 / 总数`、缩放控制组（`−`、滑块、`+`、`适应`、`1:1`）、收藏、信息面板、胶片带开关、放映、全屏、更多菜单（复制、在文件夹中显示、移到回收站、打开方式等）。
+- 顶部栏的图标按钮使用 Arc `Button`（ghost/icon 变体）+ `Tooltip` 显示名称与快捷键；工具栏不因缩放手势逐帧重建。
+
+**舞台（核心）**
+
+- 深灰中性背景（默认 `#0F1114`，可选纯黑 / 炭灰 / 浅灰），可切换透明棋盘格；不加模糊/滤镜，避免离屏层。
+- 图片默认以适应窗口（Fit）方式打开；若小于视口，居中显示且不放大超过 100%（Fit 上限 100%），除非用户主动放大。
+- 鼠标滚轮：以光标为锚点缩放（1.1–1.2 倍一轮）；`Ctrl+滚轮`（或设置项切换）也可改为切换上一张/下一张；水平滚动/触控板横滑切换相邻图片。
+- 拖拽平移：超过 50% 视口尺寸或放大后才有可平移空间；边缘使用 Arc `RubberBand` 回弹，松手有轻微惯性（Arc `MomentumProjector`），系统“减弱动态效果”时关闭惯性。
+- 双击：Fit ↔ 100%（以点击位置为锚点）；`0` 适应，`1` 实际像素，`+`/`-` 以视口中心或光标缩放。
+- 导航：舞台左右边缘出现半透明 `‹` / `›` 热区与按钮；到达首/尾时回弹，不跨文件夹（P1 可加“跨文件夹连续浏览”开关）。
+- 实际像素定义：100% = 图片 1 像素对应屏幕 1 **物理**像素（`zoom = 1 / dpiScale` 逻辑像素）；在 2× DPI 屏上查看 4000×3000 图片时 100% 只显示其一半逻辑尺寸。根据 `DrawingSurfacePaintContext.Scale` 与控制器变换矩阵换算。
+- 缩放范围：以 100% 为基准约 1%–3200%；下限取 `min(适应缩放, 100% 缩放 / 100)`，保证超大图也能先完整适应窗口，且不会缩成不可见小点。
+- 小图初始先显示已缓存的胶片带缩略图（快速模糊占位或直接拉伸），随后替换为清晰图；快速连续切换时取消前一任务，不产生“旧图后到覆盖新图”。
+- 图片信息角标：大图阶段可显示分辨率、格式、HDR/色彩提示的轻量悬浮 chip（不遮挡图片主体）。
+- 加载 / 错误态：舞台中心显示不确定进度与文件名；失败时显示错误卡片（原因、格式、文件路径）与“重试 / 下一个 / 在文件夹中显示”。
+
+**底部预览带（Filmstrip，必做）**
+
+- 横向排列当前文件夹的全部可浏览条目；固定缩略图框（默认 96×72 DIP，可 72–144 调整），等比 contain，不因图片比例不同改变节奏。
+- 当前项：Arc 强调色 2px 边框 + 轻微抬升/缩放；自动滚动到视口中央（Arc 弹簧，减弱动态时直达）；用户手动拖动/滚动后暂停自动居中约 2 秒或直到下一次导航。
+- 单击立即切换图片；拖动（超过阈值）只滚动带，不触发误选；滚轮横向滚动；`Ctrl+滚轮` 调整缩略图大小；左右按钮翻页；两端回弹。
+- 角标：动画（▶/帧数）、多页（页数）、错误（警告）；HDR 可选小点，避免角标过多。
+- 悬停 Tooltip：文件名、像素尺寸、格式、文件大小；加载中显示骨架占位；失败显示占位图标但保留位置。
+- 虚拟化：只实现视口 ± 6 个单元格；缩略图加载状态保存在单元格本地状态里，不导致整个胶片带重建。
+- 键盘 Home/End 第一张/最后一张；PageUp/PageDown 跳约一屏；选中即跟随切换主图。
+- 右上角小按钮可收起预览带，舞台扩展并保持当前图片和 Fit 状态（`F` 键切换）。
+
+**右侧信息面板（可折叠抽屉/停靠栏，默认关闭；宽屏可停靠）**
+
+- 文件：文件名、完整路径（可复制）、格式、大小、修改时间。
+- 图像：显示尺寸（已应用方向）、位深/采样类型、通道与 alpha、帧数/页数、DPI、动画时长与循环次数。
+- 色彩：色彩原色（sRGB / Display P3 / BT.2020 等）、传递函数（SDR / PQ / HLG）、是否 HDR/增益图、ICC 名称、是否已转换/是否回退为 sRGB。
+- 拍摄（若 EXIF 存在）：相机、镜头、焦距、光圈、快门、ISO、拍摄时间、GPS（默认只显示“含位置信息”及坐标复制，不主动展示地图）、方向。
+- 原始元数据：可折叠显示 Exif/XMP 条目摘要；不直接倾倒大段字节。
+- 多页/多尺寸文档：页面/尺寸切换器（上一页/下一页、页码、缩略拼图可选），与动画控制区分。
+
+**动画与多帧播放**
+
+- 格式：GIF、APNG、动画 WebP；AVIF 动画在对应解码器可用后自动启用。TIFF/JBIG2/ICO 按“页/尺寸”处理，不自动播放。
+- 进入查看视图默认自动播放（可设置）；`Space` 播放/暂停；暂停时 `,` / `.` 逐帧（P1）。
+- 使用 `IImageFrameReader` 顺序解码到固定数量的 `Bitmap` 缓冲（双缓冲或三缓冲），按帧 `Duration` 累加计时，不以固定 16ms 递增帧号；时长缺失时用合理默认（如 100ms），时长过短钳制到 ≥ 20ms。
+- 画面不可见（应用最小化、预览带滚动走、切换文档）时暂停解码与计时；恢复时按原时间线继续。
+- 动画尺寸超过显示预算时先降采样到视口需要的大小再播放，禁止为动画保留整段全分辨率帧。
+- 状态栏/舞台角标显示 `▶ 12/48` 或暂停状态。
+
+### 3.4 视觉与动效
+
+- 默认 Arc 深色主题：`ArcTheme.Apply(t => t.Dark().Accent(ArcAccentPreset.Blue))`；强调色使用 Arc token，不在组件里散落硬编码颜色。
+- 查看器背景、缩略图底色、选中态等用少量 `--picasa-*` CSS 变量在全局样式表中定义，并映射到 Arc 语义 token，便于后续支持 Arc 强调色切换。
+- 字体：Arc Fonts（Geist / Geist Mono），中文回退系统 CJK 字体；数字与快捷键提示使用等宽字体。
+- 动效：只用 Arc 弹簧/Tailwind 过渡做面板展开、胶片带居中、选中态、Fit↔100% 的短过渡；连续缩放/平移不加平滑延迟（直接跟手）；`ArcMotionLevel.Reduced/Off` 与系统“减弱动态效果”必须生效。
+- 避免性能雷区：不大面积 `backdrop-filter`、不做整块容器小角度旋转、不在高频路径使用 `box-shadow` 大模糊。
+
+### 3.5 命令与快捷键
+
+统一 `CommandRegistry`：工具栏、按钮、右键菜单、快捷键都调用同一个命令；文本输入聚焦时屏蔽单字母快捷键。
+
+| 上下文 | 键位 | 命令 |
+|---|---|---|
+| 全局 | `Ctrl+O` / `Ctrl+Shift+O` | 打开文件夹 / 打开文件 |
+| 全局 | `Esc` | 关闭弹层；查看视图回到图库；全屏时退出全屏 |
+| 图库 | 方向键、`Enter`、`Ctrl+A`、`Ctrl+C`、`Del` | 网格导航、打开、全选、复制图片、移到回收站 |
+| 查看 | `←` / `→`、`Home` / `End` | 上一张 / 下一张、第一张 / 最后一张 |
+| 查看 | 滚轮、`+` / `-`、`0`、`1`、双击 | 光标锚定缩放、放大/缩小、适应、100%、切换适应/100% |
+| 查看 | `Space` | 动画播放/暂停；静态图不响应 |
+| 查看 | `F`、`I`、`F11`、`F5` | 切换预览带、切换信息面板、全屏、幻灯片放映（P1） |
+| 查看 | `Ctrl+C`、`Ctrl+Shift+C` | 复制图片到剪贴板、复制文件路径 |
+| 查看 | `Del` | 移到回收站（先确认；经平台文件操作服务） |
+| 胶片带 | `Home` / `End`、`PageUp` / `PageDown`、`Ctrl+滚轮` | 跳转首尾、翻页、调整缩略图大小 |
+
+- 复制图片优先用 `Platform.Clipboard`（`SetImageAsync` 或 `SetDataAsync` 带格式字节）；不支持时复制路径并给出 Toast。
+- 删除：默认调用宿主实现的 `IFileOperationsService.MoveToTrashAsync`（若平台支持），否则 `Platform.Dialogs.ConfirmAsync` 后删除；绝不在 UI 组件内直接 `File.Delete`。
+
+---
+
+## 4. 图片格式支持策略
+
+### 4.1 分层模型
+
+```text
+CodecRegistry（显式注册，无反射）
+ ├─ SimdCodecsProvider            内建主力：JPEG/PNG/WebP/TIFF/GIF/BMP/ICO/QOI/PNM/JP2/JBIG2
+ ├─ HeifCodecProvider             可选程序集：注册 Sdcb.SimdCodecs.Heif
+ ├─ AvifCodecProvider             跟随 SimdCodecs 版本 / 可选插件
+ ├─ WicCodecProvider (Windows)    可选：系统已装解码器（JXL/HEIF/AVIF/JXR/RAW/DDS…）
+ ├─ MagickCodecProvider           可选：PSD/EXR/HDR/TGA/PCX/XCF/…（重依赖，不进核心包）
+ └─ 其他第三方 ICodecProvider     社区/自研扩展
+```
+
+- **内容嗅探优先**：文件扩展名只用于目录初筛与图标，真正能否解码以文件头/解码器探测为准。
+- 每个 Provider 声明：`Id`、`DisplayName`、`Extensions`、`Probe`、`TryOpenAsync`、`CanEncode`（若未来加导出）。
+- 不使用 `Type.GetType`/反射扫描；Provider 在组合根（Desktop 或测试）显式注册，NativeAOT 安全。
+- 打开文件时依次尝试已注册 Provider；格式可被多个 Provider 支持时按优先级（内建优先）。解码失败不会静默返回错误像素，而是给出统一错误。
+
+### 4.2 内建支持矩阵（SimdCodecs 2.1.0，随包提供）
+
+| 格式族 | 常见扩展名 | 解码能力要点 | 查看器处理 |
+|---|---|---|---|
+| JPEG | `.jpg` `.jpeg` `.jpe` `.jfif` | Baseline/Progressive/无损 SOF3、CMYK/YCCK、1/2–1/8 缩放、EXIF 方向、Ultra HDR 增益图 | 常规静态；增益图/浮点走 HDR→SDR 路径 |
+| PNG / APNG | `.png` `.apng` | 1–16 位、alpha、调色板、APNG、cICP/mDCV/cLLI 标记 | 静态/动画；HDR 标记显示与色调映射 |
+| WebP | `.webp` | 有损/无损、alpha、动画、原生缩放 | 静态/动画 |
+| GIF | `.gif` | 动画、1 位 alpha、循环次数 | 动画 |
+| TIFF | `.tif` `.tiff` | 多页、BigTIFF、8/16/32 位整数与浮点、条带/瓦片、JPEG/Deflate/LZW/PackBits/CCITT | 多页分页；浮点走 HDR→SDR |
+| BMP | `.bmp` `.dib` | Windows/OS2 各变体、RLE、位域、内嵌 PNG | 静态 |
+| ICO / CUR | `.ico` `.cur` | 多尺寸条目、PNG/DIB、热点 | 多尺寸切换器 |
+| QOI | `.qoi` | RGB/RGBA | 静态 |
+| Netpbm | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` | 明文/RAW、最高 16 位、PAM、PFM 浮点 | PFM 走浮点显示路径 |
+| JPEG 2000 | `.jp2` `.j2k` `.j2c` 等 | Part 1、JP2 alpha、分辨率缩减、瓦片并行 | 静态/多分量；大图按区域解码 |
+| JBIG2 | `.jb2` `.jbig2` | 独立文件（`Jbig2Decoder.DecodeFile`），可跨页 | 双值/多页；不承诺 PDF 内嵌流 |
+
+> 扩展名仅列出主要形式；最终以 Provider 的嗅探结果为准。ICO/CUR 的多尺寸、TIFF 的页、JBIG2 的页都按“文档帧”而非动画处理。
+
+### 4.3 可选/扩展格式
+
+| 格式 | 来源 | 设计处理 |
+|---|---|---|
+| HEIC / HEIF | `Sdcb.SimdCodecs.Heif` 2.1.0 | 独立可选包；启动时 `ImageCodecs.Register(HeifImageDecoder.Registration)`；仅 HEVC 静态图；无 alpha 辅助图/序列/HDR 增益图；构建开关与产品许可说明 |
+| AVIF | SimdCodecs main 已有源码；已发布 2.1.0 未含 | M0 验证新版本；升级后通过门面自动支持；否则走 WIC/插件。不要为 AVIF 单独分叉解码逻辑 |
+| JPEG XL / JPEG XR / camera RAW / DDS 等 | Windows WIC（需系统扩展/编解码器）或 Magick.NET | 独立可选 Provider 程序集，由宿主注册；不可用/未安装时格式列表与错误提示明确说明 |
+| PSD / OpenEXR / Radiance HDR / TGA / PCX / XCF 等 | Magick.NET 可选 Provider（重依赖，可能不兼容 NativeAOT/WASM） | 不进核心包；仅桌面版按需分发；按实际打包的委托库能力验证，不预先承诺 |
+| SVG | AwAUI.Svg | 作为矢量文档，不混入栅格瓦片管线；P2 可做独立矢量查看视图或按视口光栅化 Provider |
+
+### 4.4 对用户可见的“格式不足”反馈
+
+- 扩展名认识但解码器未启用：`HEIC 文件需要启用 HEIC 解码组件`（并给出启用说明）。
+- 扩展名不认识但文件头像图片：`未能识别的图片格式`。
+- 解码器存在但文件损坏：`图片数据损坏：<解码器原因摘要>`。
+- 支持但超出内存预算：`图片过大，当前仅显示缩放预览` / `已启用按区域解码`，不崩溃。
+
+---
+
+## 5. 总体架构
+
+### 5.1 分层与项目
+
+```text
+Picasa.AwA.Desktop (WinExe, AwAUI.Desktop.App)
+   └─ 组合根：注册 Arc、Codec Provider、Platform 服务、打开参数
+        ↓
+Picasa.AwA.App (纯 C# 代码优先 UI，共享、平台无关)
+   ├─ Shell / 图库视图 / 查看视图 / 信息面板 / 胶片带 / 舞台
+   ├─ Stores、命令、平台服务适配
+   └─ 只引用 AwAUI 基础 + AwAUI.Arc + Core + Imaging
+        ↓                         ↓
+Picasa.AwA.Imaging            Picasa.AwA.Core
+   ├─ Codec Provider 适配       ├─ 领域模型（MediaItem / ImageDocument / Frame…）
+   ├─ 解码规划与瓦片/缩略图      ├─ 视口变换与 Fit/缩放/分块数学（纯函数）
+   ├─ EXIF / 色彩 / HDR 转换    ├─ 排序、分组、选择、导航规则
+   └─ 缓存与解码调度            └─ 无 UI、无 SimdCodecs、无 AwAUI 依赖
+```
+
+- `Picasa.AwA.App` 不引用 `AwAUI.Desktop.*` / `AwAUI.Win32` 等平台后端；平台能力通过 `Platform` 与自定义服务接口。
+- 目标框架跟随 AwAUI/Arc 的 `net10.0`（可使用 net11.0 SDK 构建）；启用可空引用、NativeAOT 分析。
+- 所有 UI 项目在 `Directory.Build.props` 中统一 `<AwAUIUseMarkup>false</AwAUIUseMarkup>`，不引用 `AwAUI.Markup`，仓库中不出现 `.awaui`。
+
+### 5.2 关键领域模型（概念）
+
+```csharp
+// Core：无框架依赖
+sealed record MediaItem(MediaId Id, string FullPath, string FileName, long SizeBytes, DateTime ModifiedUtc);
+sealed record FrameDescriptor(int Index, int Width, int Height, TimeSpan? Duration, FrameKind Kind);
+enum FrameKind { Still, AnimationFrame, Page, IconSize }
+
+sealed record ImageHeader(
+    FormatId Format, int StoredWidth, int StoredHeight, int DisplayWidth, int DisplayHeight,
+    int BitDepth, SampleKind SampleKind, bool HasAlpha, int FrameCount, Orientation Orientation,
+    ColorInfo Color, bool HasHdr, bool HasEmbeddedThumbnail, double? DpiX, double? DpiY);
+
+sealed record ImageDocument(MediaId Id, ImageHeader Header, FrameLayout Frames, MetadataBundle Metadata);
+
+// Imaging：每个打开的文档对应一个可释放的会话
+interface IImageSession : IAsyncDisposable
+{
+    ImageHeader Header { get; }
+    ValueTask<DecodedFrame> DecodeAsync(DecodeRequest request, CancellationToken ct);
+    ValueTask<byte[]?> DecodeEmbeddedThumbnailAsync(int maxEdge, CancellationToken ct);
+    ValueTask<FrameDescriptor> GetFrameAsync(int index, CancellationToken ct);
+}
+sealed record DecodeRequest(int FrameIndex, PixelRect? Region, int ScaleDenominator, bool ApplyOrientation, OutputIntent Intent);
+```
+
+实际实现时按接口隔离，不让 Core 依赖 Imaging，也不让 Imaging 依赖 AwAUI 控件类型。
+
+### 5.3 状态划分（避免大重建）
+
+| 归属 | 内容 | 更新频率 |
+|---|---|---|
+| `LibraryStore` | 当前节点、条目数组、排序、选择集合、扫描状态 | 低（目录切换、选择） |
+| `ViewerStore` | 当前条目索引、当前文档、帧/页索引、播放开关、面板开关、胶片带可见性 | 低（切换、离散命令） |
+| `ViewportController`（非响应式） | scale、tx、ty、速度、锚点、DPR、活动指针会话、当前需要的清晰级别 | 高（每帧/每次指针移动），不写 `State` |
+| `FilmstripController` | 滚动偏移、惯性、目标居中索引、缩略图尺寸 | 高（滚动），不写 `State` |
+| 缩略图单元本地状态 | 该格的 `Bitmap?`、加载/失败状态 | 每格独立，加载完成只重建该格 |
+| `AnimationController` | 当前帧、计时、缓冲 Bitmap、播放状态（离散部分进 Store） | 帧级；只通过 `InvalidatePaint`/位图替换更新舞台 |
+| 全局 `AppState` | 主题、偏好（背景、自动播放、胶片带大小）、Toast | 低 |
+
+规则：
+
+- `Build()` 纯净；集合整体替换（`State<T>.Update(...)`），循环组件带稳定 `Key`（媒体用规范化路径/ID）。
+- 子组件通过 `Provide/Use` 或子 Store 获取所需状态；父组件不订阅高频值。
+- 大量条目只在视图窗口内实例化；不把 `IReadOnlyList<MediaItem>` 的每个条目直接映射成常驻组件。
+- 所有订阅、计时器、指针捕获、动画循环在 `OnUnmount` 释放。
+
+### 5.4 组合根与启动
+
+```csharp
+// Program.cs（Desktop，示意）
+return AwAppBuilder.Create().Run<PicasaApplication>(args);
+
+// PicasaApplication.Initialize()
+ArcControls.Register();
+ArcTheme.Register();
+CodecBootstrapper.RegisterBuiltins(enableHeif: BuildFeatures.HeifEnabled);
+// 可选：Host 注入 WIC 等 Provider
+
+// 根组件 OnMount()
+ArcTheme.Attach(Root);
+ArcTheme.Apply(t => t.Dark().Accent(ArcAccentPreset.Blue));
+```
+
+- 窗口：`ConfigureMainWindow` 设置标题 `Picasa.AwA`、初始尺寸约 1440×900；最小尺寸与平台细节在实现时按 `WindowOptions` 实际支持属性设置。
+- `CodecBootstrapper` 只执行一次幂等注册；HEIF 开关为编译期/启动参数特性，关闭时仍能识别格式并给出提示。
+- 传入命令行文件/目录：桌面宿主解析路径并交给 `LibraryStore`/`ViewerStore` 初始打开。
+
+---
+
+## 6. 图像管线
+
+### 6.1 打开与扫描流程
+
+```text
+选择文件夹
+ → 枚举文件（跳过隐藏/无权限项，按扩展名白名单预筛）
+ → 每文件后台打开 ImageDecoder(session) 读 Header（内存映射 / 仅读文件头）
+ → 生成 MediaItem + 轻量 Header（尺寸、格式、帧数、HDR、动画）
+ → 排序/分组 → 发布到 LibraryStore（分批增量更新，避免一次大数组重建）
+ → 可见缩略图请求 ThumbnailService
+```
+
+- 扫描在后台线程，使用 `CancellationToken`；一次只允许一个活动扫描，切换目录即取消旧扫描。
+- 目录项上限保护（例如 50,000 项）与超时提示；扫描大目录时先显示前 N 项，再增量补齐。
+- 扩展名白名单由已注册 Provider 动态合并；另提供“也尝试未知扩展名”选项（只嗅探文件头，P2）。
+- 文件变化：v1 打开/切回窗口时检测 mtime/size 不一致并重新加载；文件系统监听 P2。
+
+### 6.2 解码规划（最关键的性能设计）
+
+SimdCodecs 的能力不均匀，所以**不能简单地“每个 256px 瓦片调用一次 Region 解码”**。按图像规模走三条路径：
+
+| 路径 | 触发条件（可配置） | 做法 |
+|---|---|---|
+| **A. 单张位图** | 方向校正后像素数 ≤ `SingleBitmapBudget`（桌面默认约 24 MP，且单边 ≤ 8192，RGBA 预算约 96 MB） | 后台解码一次（应用方向；能原生 1/2 缩放且只需预览时可用 `ScaleDenominator`；最终仍保证 100% 像素需要时重解或全解），归一化为 BGRA 预乘 `Bitmap`，舞台用 `DrawImage` 直接缩放绘制 |
+| **B. 瓦片金字塔** | 超过 A 但 ≤ `FullDecodeBudget`（默认约 64 MP / 约 256 MB RGBA，随设备内存调整） | 全幅解码一次（临时全幅缓冲）→ 生成 512px 第 0 级瓦片 + 逐级 1/2 box 降采样金字塔 → 立即释放全幅缓冲；视口按显示密度选取级别，只上传/保留可见瓦片 |
+| **C. 窗口区域解码** | 超过 `FullDecodeBudget` 或单幅分配超限 | 先用 `ScaleDenominator` 解出适配屏幕的预览（不支持时用嵌入缩略图）→ 仅对可见区域 + 边距按 `Region` 解码（对齐到 512/1024 像素网格，避免 256px 小区域反复解）；按瓦片缓存；对无原生区域支持的格式合并为更大区域（1024–2048px）并串行/低并发，UI 明确提示“按区域解码” |
+
+补充规则：
+
+- **选择级别**：根据 `物理像素显示缩放 = dpr * zoom` 选择瓦片分辨率级别，若相邻两级都可用，选择 ≥ 目标且不超过 2× 的级别；禁止过度解码到远超屏幕需求的分辨率（除非 100% 查看）。
+- **锚定缩放**：缩放/平移时先用已有瓦片（允许短暂上采样模糊）并异步换入清晰瓦片；防抖约 80–120ms 后再为最终视口请求新级别/新区域；快速手势中不为中间态反复解码。
+- **方向**：所有用于显示的 `DecodeOptions` 都 `ApplyOrientation = true`，宽高、区域、瓦片索引统一使用方向校正后的坐标；元数据里的 EXIF Orientation 显示为已归一化。
+- **EXIF 嵌入缩略图**：可用时立即作为占位预览；不作为最终显示（质量与裁剪可能不可靠）。
+- **颜色/预乘**：优先让 SimdCodecs 解码为 BGRA 预乘（与 AwAUI `Bitmap` 的内存布局一致）；若某些路径不支持，则在 `PixelNormalizer` 中完成转置 + 颜色转换 + 预乘。`Bitmap` 的创建/像素写入/释放必须在 UI 线程或通过 UI 线程交接，且需 `Invalidate()`/新 `Bitmap` 让渲染器刷新纹理。
+- **解码线程模型**：
+  - 前台解码通道（当前文档的预览/全幅/瓦片，1–2 并发）；缩略图通道（2–4 并发）；预取通道（1 并发，空闲时工作）。
+  - 优先级：当前视口 > 胶片带可见缩略图 > 网格可见缩略图 > 邻居预取 > 后台缩略图补全。
+  - HEIF/JPEG 2000 等解码器内部可能自行并行，限制外部并发数避免 CPU/内存峰值叠加。
+  - 每个任务独立打开 `ImageDecoder` 会话（或按文档持有的专用工作线程），用完即释放；`ImageDecoder`/帧读取器绝不跨线程共享。
+- **失败与安全**：
+  - 解码前用 Header 计算像素数与字节预算；超过上限时拒绝整幅解码，转 C 路径或直接报“过大/内存不足”。
+  - 捕获 `InvalidDataException`、`NotSupportedException`、`OutOfMemoryException`、`IOException` 并转成用户可读错误；异常输入不得让进程崩溃。
+  - SimdCodecs 单数组 2 GB 上限意味着规划器必须远早于 2 GB 就切到缩放/区域路径。
+- **缓存**：
+  - 每个文档的瓦片缓存有硬上限（默认 256 MB 或预算内），跨文档总缓存 LRU；切换文档时保留上一张的低级预览以加速返回。
+  - `Bitmap` 释放只发生在它不再被当前帧 DisplayList 引用之后（切换后下一帧/显式失效后再释放），避免渲染器读到已释放内存。
+
+### 6.3 缩略图管线与预览列表数据
+
+- 两个尺寸桶：`Strip`（最长边约 192 物理像素）与 `Grid`（最长边约 512 物理像素）；按 `dpr` 取整但不无限增长；未来可加 `Fit` 预览桶。
+- 步骤：内存缓存 → 磁盘缓存 → 解码器嵌入缩略图（若可用且够大）→ `ScaleDenominator` 优先的降采样解码 → 精确 box 缩略 → 写回内存/磁盘缓存。
+- 磁盘缓存：
+  - 位置通过 `Platform.Paths` 的应用缓存目录；文件按哈希分片；键含规范化路径、文件大小、mtime ticks、桶大小、缓存算法版本。
+  - 载荷保存为带小头部的编码图像（不透明用有损 WebP/JPEG，含 alpha 用无损 WebP/PNG），或直接 Deflate 压缩的预乘 BGRA；原子写入（临时文件 + rename）。
+  - 总容量上限（默认 1 GB，可配置）；后台按 LRU 清理；损坏缓存条目自动丢弃并重试一次。
+- 内存缓存：按字节计 LRU（默认 128 MB）；胶片带当前窗口 ± 6 与网格可见行优先；快速滚动离开的单元格请求立即取消，不占队列。
+- 负缓存：失败结果记录原因（带文件戳），本次会话不无限重试；用户点“重试”可强制刷新。
+- 预览带当前项切换时：先用 `Strip` 缓存或 `Grid` 缓存占位，再发当前文档请求；当前图稳定后预取前后各 1 张的头信息与 `Grid` 缩略图（受预算限制）。
+
+### 6.4 色彩、位深与 HDR
+
+- **SDR 8 位**：显示主路径。解码为 8 位直通/预乘；显示目标是 sRGB。
+- **ICC / 宽色域**：
+  - 读取 `ImageInfo.ColorEncoding` 与原始 ICC；`IccProfiles.Describe/TryGetPrimaries` 用于信息面板与快速判断。
+  - v1 优先实现常见矩阵-曲线型 RGB 配置（sRGB、Display P3、Adobe RGB 等原色 + TRC）到 sRGB 的 CPU 转换；查表型/不支持配置回退“按 sRGB 显示”并在信息面板与状态栏明确标注“色彩配置文件未应用”。
+  - 色彩转换在缩略图/瓦片归一化阶段完成（若先转换再降采样，线性光处理更正确；实现时保证同一文档各路径一致）。
+- **16 位整数**：SDR 可降为 8 位（可加有序抖动）；HDR 标记或浮点源走 HDR 路径。
+- **HDR / 浮点**（Ultra HDR JPEG 增益图、AVIF/HEIF PQ/HLG、16 位 JP2、浮点 TIFF/PFM、带 cICP HDR 的 PNG/AVIF）：
+  - v1 统一**色调映射到 SDR sRGB** 后显示，不声称支持 HDR 交换链输出；信息面板显示 HDR 类型/传递函数/曝光提示。
+  - 解码器给出 `IDecodedImage`（可能 16 位/浮点）时，用其浮点/16 位视图做曝光归一 + 简单色调映射（如线性拉伸/Reinhard 类，后续可提供“曝光”滑块与多种映射）；直接使用 `StretchToRgba8` 只作最简回退。
+  - 对于 SimdCodecs 门面 8 位 `TryDecodeInto` 会失败的 HDR 源（如 HEIF PQ/HLG），必须走 `Decode` 拿到 `IDecodedImage` 再转换，不可只调用 8 位路径。
+- **透明**：舞台棋盘格只作为渲染背景；位图保留预乘 alpha；缩略图在统一深色底上合成显示，避免透明图看不清。
+
+### 6.5 动画 / 多页
+
+- 当前文档打开时读取 `FrameCount`、`LoopCount` 与各帧 `Duration`；页面型文档（TIFF/JBIG2）与尺寸型（ICO）不发自动播放定时器。
+- 动画播放器由 `AnimationController` 独占一个解码工作线程：顺序 `TryDecodeFrameInto` 到 2–3 个复用缓冲（按需要的缩放尺寸；若无法缩放到目标尺寸，则先解全帧再降采样，超预算拒绝并提示），UI 线程只做“缓冲交换 + 失效舞台”。
+- 采用单调时钟与 `Duration` 累加；避免 `.NET Timer` 累积漂移；页面不可见/窗口失活时暂停；`LoopCount == 0` 为无限循环，有限次数播完停在最后一帧并显示重播按钮。
+- 暂停/继续只控制调度，不重置帧号；切换文档时取消并释放所有帧缓冲。
+- 多页控件与胶片带分离：胶片带始终是“文件列表”，信息面板与查看器底部状态提供“第 3 / 12 页”及上/下页按钮。
+
+---
+
+## 7. 舞台渲染与交互细节
+
+### 7.1 变换与坐标
+
+- 坐标约定：图片坐标（方向校正后，原点左上）、视口逻辑坐标、设备物理像素。变换保存 `scale`（1 图片像素 = `scale` 逻辑像素）与平移 `(tx, ty)`，即 `屏幕逻辑坐标 = 图片坐标 * scale + (tx, ty)`。
+- DPI 与百分比：设舞台逻辑尺寸为 `vw × vh`，`dpr = DrawingSurfacePaintContext.Scale`（每逻辑像素的设备像素数）。`100%` 对应 `s100 = 1 / dpr`（图片 1 像素 = 屏幕 1 物理像素）；UI 显示百分比 `p = scale / s100 * 100%`。
+- Fit：`sFit = min(vw / iw, vh / ih, s100)`——按逻辑像素完整装入舞台，且小图不会被放大超过 100%；初始缩放取 `sFit`。缩放范围：`scaleMin = min(sFit, s100 / 100)`，`scaleMax = s100 * 32`（即约 1%–3200%，但超大图的 Fit 始终可用）。
+- 光标锚定缩放：`p = (cursor - t) / s`，`s' = clamp(s * k)`，`t' = cursor - p * s'`；平移边界按图片与视口关系夹紧，超出部分用于橡皮筋回弹。
+- 稳定缩放的指数：`k = exp(-deltaY * sensitivity)`，不同平台滚轮步长统一；触控板捏合走手势缩放事件（P1）。
+- 变换推理由 `ViewportMath` 纯函数负责并单测；舞台控制器只做事件接线与帧失效。
+
+### 7.2 自绘舞台（零重建）
+
+- `ViewerStage` 组件持有一个持久 `Ref<Element>` 指向 `DrawingSurfaceElement` 与一个 `ViewerSurfaceController`。
+- `Build()` 只在文档/帧/背景/切换时返回 `DrawingSurface`（固定 `Draw` 委托、`PaintVersion` 由离散状态驱动）；手势期间直接改控制器字段并调用 `surfaceElement.InvalidatePaint()`。
+- `Draw` 回调（每帧）：
+  1. 裁剪到舞台内容盒；绘制深灰背景或棋盘格（预生成/缓存棋盘格图案）。
+  2. 计算可见图片区域与当前应显示的源（单张 `Bitmap` 或瓦片列表，按级别排序）。
+  3. 对每个可见瓦片调用 `dc.DrawImage(bitmap, srcRect, dstRect, sampling, opacity)`；图片外区域不绘制。
+  4. 绘制轻量覆盖层：左右边缘导航热区、缩放百分比/加载提示（用缓存的文本布局或仅在离散变化时更新；不在每帧排布大量文本）。
+- 采样：缩小/普通缩放用线性采样（后续可加 mip 或高质量重采样）；放大到 ≥ 400% 可切换最近邻（像素查看模式，工具栏/设置开关）。
+- 手势：`PointerDragSession` 管理单指针捕获；`OnPointerDown/Move/Up/Cancel` 与 `OnUnmount` 正确释放捕获；双指捏合与触摸板支持按 AwAUI 手势事件逐步补齐。
+- `InvalidatePaint()` 与瓦片到达：后台解码结果通过 UI 线程交给控制器写入缓存，替换目标 `Bitmap` 后对相关矩形或整面 `InvalidatePaint`；不写全局 `State`，因而 60/120fps 手势期间零组件重建。
+- 组件卸载/切换文档：释放捕获、取消订阅、释放自己拥有的位图（已被替换且不再引用的）；`DrawingSurface` 被移除后不保留渲染引用。
+
+### 7.3 性能预算（中端桌面目标）
+
+- 平移/缩放：稳定 60fps，手势帧不做文件 I/O、不分配大缓冲、不解码；UI 线程单帧托管分配尽量接近 0。
+- 缩略图：可见单元格首张目标 < 50–100ms（小图/缓存命中更快），加载不阻塞当前大图解码（独立通道/优先级）。
+- 打开普通 12–24MP JPEG：先显示缩略图占位，预览/全幅尽快呈现（具体耗时以目标硬件实测为准，不写死承诺）。
+- 内存：缩略图内存缓存 + 瓦片缓存 + 当前解码工作缓冲均有硬上限；切换图片后旧文档缓冲在一个往返内回收。
+- 连续快速下一张/上一张 20 次后，不残留未取消的解码任务与旧文档大缓冲。
+
+---
+
+## 8. UI 组件拆分（纯 C# 代码优先）
+
+```text
+PicasaApplication : Application
+└─ AppShell : Component                       (Provide stores/services)
+   ├─ AppCommandBar : Component               (图库/查看共用顶部栏或由两个视图各自组合)
+   ├─ LibraryView : Component
+   │  ├─ LibrarySidebar : Component           (最近/收藏/文件夹树)
+   │  ├─ LibraryToolbar : Component           (搜索/排序/缩略图大小)
+   │  ├─ ThumbnailGridView : Component        (自研行虚拟化分组网格)
+   │  │  └─ ThumbnailCell : Component         (本地缩略图状态)
+   │  └─ SelectionBar : Component
+   ├─ ViewerView : Component
+   │  ├─ ViewerTopBar : Component
+   │  ├─ ViewerStageHost : Component          (挂接 ViewerStage)
+   │  │  └─ ViewerStage : Component           (DrawingSurface + Controller)
+   │  ├─ Filmstrip : Component                (自研横向虚拟化列表 + Controller)
+   │  │  └─ FilmstripCell : Component
+   │  ├─ InfoPanel : Component                (EXIF/ICC/动画/多页)
+   │  └─ ViewerStatusBar : Component
+   ├─ SlideshowOverlay : Component            (P1)
+   └─ Toast层 / 全局确认对话框
+```
+
+- 通用小组件：`IconButton`、`SectionHeader`、`PropertyRow`、`FormatBadge`、`LoadingPlaceholder`、`ErrorCard`、`EmptyState`、`ThumbnailBadge`。这些用 `Build()` 组合 Arc 组件与 `Div`/`Text`。
+- 组件 props 少而稳定；可重排/过滤的列表项一律稳定 `Key`；避免在循环里捕获循环变量的 lambda 作为子组件 props；不把新 `ToList()`/非 record 对象作为高频 props。
+- 组件样式：app 级 token 与基础 class 放在根组件 `GlobalStyleSheet`；复杂局部装饰使用 Arc 工具类/独立少量 CSS class；禁止动态拼接 `style` 做高频布局（仅位置/尺寸等真正动态值走覆盖 API）。
+- 可访问性：图标按钮带可读标签；胶片带/网格支持键盘焦点与可见焦点环；缩略图有可读名称；动效尊重减少动态；颜色对比满足暗色主题可读性。
+
+### 8.1 目录结构（建议）
+
+```text
+Picasa.AwA/
+├─ Picasa.AwA.slnx
+├─ Directory.Build.props            (AwAUIUseMarkup=false 等)
+├─ DESIGN.md
+├─ src/
+│  ├─ Picasa.AwA.Core/              (模型 + ViewportMath + 排序/导航)
+│  ├─ Picasa.AwA.Imaging/           (Codec 适配、解码规划、缩略图、元数据、色彩/HDR)
+│  ├─ Picasa.AwA.App/               (Application + Components + Stores + Styles)
+│  └─ Picasa.AwA.Desktop/           (Program.cs 组合根)
+└─ tests/
+   ├─ Picasa.AwA.Core.Tests/
+   ├─ Picasa.AwA.Imaging.Tests/
+   └─ Picasa.AwA.App.Tests/         (AwAUI.Headless)
+```
+
+后续可选项目：`Picasa.AwA.Codecs.Heif`（若想与核心解码包解耦）、`Picasa.AwA.Codecs.WindowsWic`、`Picasa.AwA.Codecs.Magick`。核心 `Imaging` 通过 MSBuild 属性或组合根开关决定是否引用 Heif 包。
+
+### 8.2 服务接口（概念）
+
+```csharp
+interface ILibraryService { Task<FolderSnapshot> LoadFolderAsync(string path, FolderQuery query, CancellationToken ct); }
+interface IDocumentService { Task<ImageDocument> OpenAsync(MediaItem item, CancellationToken ct); ValueTask ReleaseAsync(ImageDocument doc); }
+interface IThumbnailService { ValueTask<ThumbnailHandle> GetAsync(MediaItem item, ThumbnailBucket bucket, CancellationToken ct); }
+interface IFileOperationsService { Task<bool> MoveToTrashAsync(string path, CancellationToken ct); }
+interface IAppPreferences { ... } // 包装 Platform.Preferences
+```
+
+UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平台服务用接口包装以便 Headless 测试替换。
+
+---
+
+## 9. 可靠性与安全
+
+- **不可信输入**：所有图片文件视为不可信。解码前检查头部尺寸与像素预算；限制单文件大小（可配置，默认如 2 GB 仅内存映射，不整文件读入）与目录项数；捕获所有解码异常。
+- **资源耗尽**：内存缓存、磁盘缩略图缓存、动画缓冲、解码并发全部有上限；大批量扫描/解码可取消；窗口失活/最小化时降低后台预取。
+- **路径与隐私**：最近/收藏只存路径与时间；不改原文件；复制/删除等操作明确反馈；EXIF GPS 默认不显示坐标（可展开/复制）；缩略图缓存不包含原图完整元数据。
+- **并发正确性**：文档代际编号（generation）防旧结果覆盖新选择；`ImageDecoder` 会话/帧读取器单线程所有权；UI 状态只在 UI 线程写；位图交接遵循 AwAUI 版本/失效规则。
+- **NativeAOT/裁剪**：Core/Imaging/App 不用反射；Provider 显式注册；仅 Debug 引用 DevTools；可选 Magick/WIC Provider 单独评估 AOT 兼容性；发布时至少保证内建 SimdCodecs 路径可 AOT 发布。
+- **跨平台**：共享 UI/Imaging 只用 `System.IO`、`Platform` 抽象与纯托管 SimdCodecs；路径比较使用平台规则（Windows 不区分大小写、Unix 区分）；文件选择/回收站/Reveal 由宿主服务实现。
+
+---
+
+## 10. 测试策略
+
+| 层 | 内容 | 工具/方式 |
+|---|---|---|
+| Core 单元测试 | Fit/100% 转换、锚定缩放、平移夹紧、档位/级别选择、排序分组、导航边界、选择模型、缓存键 | xUnit，不依赖 UI/文件 |
+| Imaging 单元/集成 | 每种内建格式的最小样本 + 特性样本（APNG/动画 WebP/GIF 时长、多页 TIFF、ICO 多尺寸、ICC 标签、16 位/浮点/HDR 增益图、透明、损坏文件、极大头部）；方向；缩略图缓存命中/失效；取消与并发；预算拒绝 | 本地小型测试素材（含生成素材）；可选 HEIF 样本单独标记 |
+| Headless UI | 挂载 App；脚本化文件夹选择；图库选择/多选/打开；查看器上一张/下一张、胶片带点击与键盘、信息面板、错误态、删除确认；快捷键在文本输入时不误触 | `AwAUI.Headless` + 脚本文档/存储服务 |
+| 性能回归 | 手势期间 0 次组件重建、画布只 `InvalidatePaint`、纯合成帧命中（按 AwAUI 测试模式）；缩略图可见窗口数量上限；20 次快速切换后任务/缓冲清理；2× DPI | Headless 帧推进 + 计时/计数；DevTools 人工复核 |
+| 截图快照 | 1440×900 深色图库/查看器（固定素材、禁用动效） | Headless 位图 |
+| 真实桌面验证 | GPU 与 `--software` 一致；2× DPI；窗口缩放；文件锁/只读文件/损坏文件；长路径/中文路径；大目录实测 | Windows 优先，macOS/Linux 跟进 |
+
+---
+
+## 11. 里程碑与实施顺序
+
+### M0 技术验证（半天–1 天）
+
+- AwAUI 0.3.10 + AwA.Arc 0.3.4 + SimdCodecs 2.1.0 实际还原、启动一个纯 C# Arc 深色窗口。
+- 验证 SimdCodecs 解码结果写入 `AwAUI.Graphics.Bitmap`（BGRA 预乘、颜色通道、alpha）并正确显示；确认直接解码到非托管缓冲的可行性与安全释放方式。
+- 验证 `DrawingSurface` 指针拖拽/滚轮缩放只重绘不重建；2× DPI 下 5000 万像素样本的帧耗时。
+- 测 `ImageDecoder.Open(path)` 扫描 1 万文件的耗时与内存；验证 HEIF 注册；确认目标 SimdCodecs 版本是否已带 AVIF，决定升级/插件策略。
+
+### M1 可运行骨架
+
+- 解决方案/项目骨架、`Directory.Build.props`、Provider 抽象 + SimdCodecs 适配。
+- Application/根组件/Arc 主题、AppShell、图库与查看视图切换、命令注册、空状态。
+- 最小图库：目录选择、扫描、排序、缩略图网格 + 缩略图服务（单尺寸桶）、点击进入查看视图。
+
+### M2 核心看图体验
+
+- 舞台：整图路径、Fit/100%、锚定缩放、平移/回弹、双击、键盘、导航、加载/错误态。
+- 底部预览带：虚拟化、当前项居中、点击切换、键盘、缩略图角标。
+- 内建格式全量适配与测试；动画播放、多页/多尺寸；EXIF/ICC 信息面板；最近/收藏；删除确认。
+- 此时达到“可作为日常默认看图软件”的 MVP。
+
+### M3 大图与质量完善
+
+- 瓦片金字塔路径 + 窗口区域解码、级别选择、预取/取消、内存/磁盘缓存上限。
+- HDR/浮点色调映射与色彩转换完善、信息提示；背景色/棋盘格/像素查看模式；减少动态。
+- 性能回归测试与优化；2× DPI、长路径、异常文件加固。
+
+### M4 扩展与打磨
+
+- HEIC 可选组件正式化（构建开关 + 许可说明）；AVIF 跟随 SimdCodecs 升级或可选 Provider。
+- 可选 WIC / Magick Provider；全屏与幻灯片；拖放打开；跨文件夹连续浏览；其他平台宿主验证。
+- 只有在核心稳定后再考虑导出/转换、只读旋转、SVG 矢量视图等 P2 功能。
+
+---
+
+## 12. 主要风险与待确认事项
+
+### 风险
+
+1. **SimdCodecs 迭代快**：AVIF 尚未进入已发布门面、HEIF 单独发包、API 可能随 2.x 变化 → 固定版本、薄适配层、M0 先验证。
+2. **AwAUI 0.3.10 与 Arc 0.3.4 的版本差**：Arc 0.3.4 基于 AwAUI 0.3.8 构建 → M0 首日做真实组合验证，若冲突则固定到共同兼容版本。
+3. **大图区域解码成本**：非原生区域格式仍是全解后裁剪，JPEG 区域解码也不省主要计算 → 用全幅预算、瓦片网格合并、去抖和清晰级别策略兜底。
+4. **色彩管理范围**：SimdCodecs 不提供 ICC 完整变换；v1 必须诚实标注“未应用配置文件”，不要把未转换颜色当准确颜色展示。
+5. **HDR 输出**：AwAUI 当前显示管线以 8 位 *sRGB 位图为主；v1 定位为 HDR→SDR 色调映射显示，不承诺 HDR 显示器直通。
+6. **产品范围膨胀**：Picasa 的编辑、人脸、相册、上传等功能容易把项目拉成 DAM；v1 严格守住“查看 + 预览带”。
+
+### 需要拍板的决策（附推荐）
+
+1. **HEIC 是否默认随桌面版分发？** 推荐：默认启用但做成显式可选组件/构建开关，并在 README 与关于页写明 HEVC 专利责任；如果发布主体不接受，则默认关闭。
+2. **首个交付平台？** 推荐：共享代码跨平台，先以 Windows 桌面验收；macOS/Linux 走同一 Desktop 入口，后续验证。
+3. **图库范围？** 推荐：v1 只做“文件夹 + 最近 + 收藏”，不配置数据库和递归媒体库；如果希望真正 Picasa 式全盘图库，需要另立索引/缩略图持久化里程碑。
+4. **是否允许可选原生存码扩展？** 推荐：核心只依赖纯托管 SimdCodecs；把 WIC/Magick 放在独立可选 Provider 中，不污染核心包和 NativeAOT 路径。

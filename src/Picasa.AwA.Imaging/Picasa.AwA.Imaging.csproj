@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Picasa.AwA.Imaging</RootNamespace>
+    <AssemblyName>Picasa.AwA.Imaging</AssemblyName>
+    <EnableHeif Condition="'$(EnableHeif)' == ''">true</EnableHeif>
+    <DefineConstants Condition="'$(EnableHeif)' == 'true'">$(DefineConstants);PICASA_ENABLE_HEIF</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Picasa.AwA.Core\Picasa.AwA.Core.csproj" />
+    <PackageReference Include="Sdcb.SimdCodecs" Version="$(SimdCodecsVersion)" />
+    <PackageReference Include="Sdcb.SimdCodecs.Exif" Version="$(SimdCodecsVersion)" />
+    <PackageReference Include="Sdcb.SimdCodecs.Color.Icc" Version="$(SimdCodecsVersion)" />
+    <PackageReference Include="Sdcb.SimdCodecs.Heif" Version="$(SimdCodecsVersion)" Condition="'$(EnableHeif)' == 'true'" />
+  </ItemGroup>
+</Project>

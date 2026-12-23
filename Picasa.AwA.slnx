@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Picasa.AwA.Core/Picasa.AwA.Core.csproj" />
+    <Project Path="src/Picasa.AwA.Imaging/Picasa.AwA.Imaging.csproj" />
+    <Project Path="src/Picasa.AwA.App/Picasa.AwA.App.csproj" />
+    <Project Path="src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj" />
+    <Project Path="src/Picasa.AwA.Android/Picasa.AwA.Android.csproj" />
+  </Folder>
+</Solution>

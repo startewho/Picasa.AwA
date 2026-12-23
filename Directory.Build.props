@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+
+    <!-- 全仓库纯 C# 代码优先：不使用 .awaui 标记。 -->
+    <AwAUIUseMarkup>false</AwAUIUseMarkup>
+
+    <!-- 与 AwAUI 模板一致：-p:NativeAot=true 时切换为标准 PublishAot。 -->
+    <PublishAot Condition="'$(PublishAot)' != 'true' and '$(NativeAot)' == 'true'">true</PublishAot>
+    <IsAotCompatible Condition="'$(TargetFramework)' == 'net10.0'">true</IsAotCompatible>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AwAuiVersion>0.3.10</AwAuiVersion>
+    <ArcVersion>0.3.4</ArcVersion>
+    <SimdCodecsVersion>2.1.0</SimdCodecsVersion>
+  </PropertyGroup>
+</Project>

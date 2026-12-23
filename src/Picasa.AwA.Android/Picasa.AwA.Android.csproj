@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.picasaawa.viewer</ApplicationId>
+    <ApplicationTitle>Picasa.AwA</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RootNamespace>Picasa.AwA.Android</RootNamespace>
+    <AssemblyName>Picasa.AwA.Android</AssemblyName>
+    <!-- Release 使用 .NET for Android 的 AOT 编译；共享层本身满足 NativeAOT 约束。 -->
+    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
+    <AndroidEnableProfiledAot Condition="'$(Configuration)' == 'Release'">true</AndroidEnableProfiledAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Picasa.AwA.App\Picasa.AwA.App.csproj" />
+    <PackageReference Include="AwAUI.Android.App" Version="$(AwAuiVersion)" />
+    <PackageReference Include="AwAUI.DevTools" Version="$(AwAuiVersion)" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+</Project>
