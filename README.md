@@ -118,7 +118,7 @@ dotnet publish src/Picasa.AwA.Android/Picasa.AwA.Android.csproj -c Release -f ne
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
 - **构建 Job（`windows-latest`，按架构矩阵并行）**：
   1. `Desktop NativeAOT (win-x64)` 与 `Desktop NativeAOT (win-arm64)`：安装 .NET 10 + 11；`win-x64` 运行 24 个测试；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；分别发布并打包 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`（含 exe、README、LICENSE）。
-  2. `Android NativeAOT (android-arm64)` 与 `Android NativeAOT (android-x64)`：安装 .NET 10 + 11、Temurin JDK 17 与 Android workload，分别以 `-r android-arm64` / `-r android-x64` 发布 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`（每个 APK 只含一个 ABI）。
+  2. `Android NativeAOT (android-arm64)` 与 `Android NativeAOT (android-x64)`：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别以 `-r android-arm64` / `-r android-x64` 发布 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`（每个 APK 只含一个 ABI）。
 - **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明。
 - **Android 发布签名（可选 secrets）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置时使用 .NET Android 默认调试签名，APK 文件名仍为 `-Signed.apk`；Release 说明会注明签名方式。
 - 依赖 GitHub 托管 runner 上的 Android SDK/NDK；workflow 会打印 `ANDROID_HOME`、`JAVA_HOME`、已安装 NDK 列表，并显式传入 `AndroidSdkDirectory` / `JavaSdkDirectory`。

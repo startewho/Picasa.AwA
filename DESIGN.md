@@ -18,10 +18,14 @@
   - `PublishAot=true`、`UseMonoRuntime=false`；
   - 移除 `RunAOTCompilation` / `AndroidEnableProfiledAot`；
   - 共享 `Core` / `Imaging` / `App` 仍为 `net10.0` + `IsAotCompatible=true`，被 Android NativeAOT 直接静态编译。
+- **ABI 分开打包（v0.4）**：不再生成同时包含两个 ABI 的“胖 APK”，改用 `-r android-arm64` 与 `-r android-x64` 分别发布：
+  - `artifacts/publish/android-arm64/Picasa.AwA-android-arm64-nativeaot.apk`（约 8.8 MB）：仅 `lib/arm64-v8a/libPicasa.AwA.Android.so`，`aapt2` 报 `native-code: 'arm64-v8a'`；
+  - `artifacts/publish/android-x64/Picasa.AwA-android-x64-nativeaot.apk`（约 9.3 MB）：仅 `lib/x86_64/libPicasa.AwA.Android.so`，`aapt2` 报 `native-code: 'x86_64'`；
+  - 两者均通过 `AndroidManifest.xml` 的 `android:icon="@mipmap/ic_launcher"` 引用 `Resources/mipmap-xxxhdpi/ic_launcher.png`，`aapt2 dump badging` 显示 `application-icon-640: res/mipmap-xxxhdpi-v4/ic_launcher.png`；同时 `<ApplicationIcon>` 指向 `assets/app.ico` 以满足编译期 Win32 资源格式要求。
 - **验证证据**：
-  - `dotnet build -f net11.0-android` 成功；
-  - `dotnet publish -c Release -f net11.0-android -p:AndroidPackageFormat=apk` 成功，发布日志出现 ILC 的 `Generating native code`；
-  - 解包 `com.picasaawa.viewer-Signed.apk`（约 19 MB）：`lib/arm64-v8a/libPicasa.AwA.Android.so`（约 19.7 MB）与 `lib/x86_64/libPicasa.AwA.Android.so`（约 19.75 MB），**没有** `libmonosgen` / `libmonodroid` / 托管程序集目录；`classes.dex` 仅承载 Java Activity 壳。
+  - `dotnet build -f net11.0-android`（Debug）成功；
+  - 两个 RID 的 `dotnet publish -c Release -f net11.0-android -r <rid> -p:AndroidPackageFormat=apk` 均成功，发布日志出现 ILC 的 `Generating native code`；
+  - 解包两个 APK 后各自只有一个原生 `.so`（约 19.7–19.8 MB），**没有** `libmonosgen` / `libmonodroid` / 托管程序集目录；`classes.dex` 仅承载 Java Activity 壳。
   - 仍需在 Android 真机/模拟器验证启动、画面、SAF 选择器、软键盘与生命周期。
 - 说明：.NET 11 对 Android NativeAOT 标注为实验性运行时支持，发布时仍有 Java SDK 注册表路径警告（SDK 自动回退到有效 JDK，不影响构建）。
 
@@ -77,14 +81,17 @@
 | 生成程序没有图标 | 新增 `AppIcon.CreateBitmap(size)` 程序化渲染品牌图标（蓝紫渐变圆角底 + 白色照片框/太阳/山峰，3×3 超采样）；`tools/Picasa.AwA.Preview --gen-icons` 生成 16–256 多尺寸 PNG 与多分辨率 PNG-ICO：`assets/app.ico`、`assets/app-icon.png`、`assets/app-icon-64.png`。Desktop 设置 `<ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>` 并在 `WindowOptions.Icon` 设置 256px 位图；Android 设置 `<ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>`；已验证发布后的 `Picasa.AwA.exe` 可通过 `Icon.ExtractAssociatedIcon` 提取到 32×32 品牌图标，真实窗口标题栏与任务栏图标一致 |
 | 查看界面底部预览列表开关图标是左右结构 | 查看器顶栏的胶片带开关由 `ArcIcons.PanelRight`（右侧栏、左右结构）改为 `ArcIcons.Rows2`（上下两行、上下结构），语义与底部预览带一致 |
 
-### 0.11 GitHub 发布工作流
+### 0.11 GitHub 发布工作流（多架构矩阵）
 
 - 新增 `.github/workflows/release.yml`：
   - 触发：`push` 标签 `v*`；`workflow_dispatch`（`version` 输入 + `publish_release` 开关，默认只产出 workflow artifacts，不创建 Release）。
-  - `desktop-nativeaot`（windows-latest）：.NET 10+11 → 运行测试 → `dotnet publish ... -p:NativeAot=true -r win-x64` → 打包 `Picasa.AwA-<version>-win-x64-nativeaot.zip`（exe + README + LICENSE）。
-  - `android-nativeaot`（windows-latest）：.NET 10+11 + Temurin JDK 17 + `dotnet workload install android` → `dotnet publish -c Release -f net11.0-android -p:AndroidPackageFormat=apk`；支持通过 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 注入发布签名，否则默认调试签名；重命名并上传 APK。
-  - `release`（ubuntu-latest，`contents: write`）：下载两份 artifact，生成 `SHA256SUMS.txt`，`softprops/action-gh-release@v2` 创建 Release（`tag_name` 统一规范为 `v<version>`）。
-- 本地产物与 CI 一致：`artifacts/publish/win-x64-nativeaot/Picasa.AwA.exe`、`artifacts/publish/android-nativeaot/com.picasaawa.viewer-Signed.apk`；图标源文件位于 `assets/`，Android 启动图标位于 `src/Picasa.AwA.Android/Resources/mipmap-xxxhdpi/ic_launcher.png`。
+  - `desktop-nativeaot` 矩阵：`win-x64` 与 `win-arm64`（windows-latest）。
+    - `win-x64`：.NET 10+11 → 运行 24 个测试 → `dotnet publish -c Release -r win-x64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-x64-nativeaot.zip`。
+    - `win-arm64`：检测 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`，缺失时调用 Visual Studio Installer 静默补装，再 `dotnet publish -c Release -r win-arm64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
+  - `android-nativeaot` 矩阵：`android-arm64` 与 `android-x64`（windows-latest，独立并行）。.NET 10+11 + Temurin JDK 21 + `dotnet workload install android` → `dotnet publish -c Release -f net11.0-android -r <rid> -p:AndroidPackageFormat=apk`；支持通过 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 注入发布签名，否则默认调试签名；分别生成 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`。
+  - `release`（ubuntu-latest，`contents: write`）：下载全部 artifact，生成 `SHA256SUMS.txt`，`softprops/action-gh-release@v2` 创建 Release（`tag_name` 统一规范为 `v<version>`），Release 说明列出 4 个架构包与签名/HEVC 提示。
+- **Windows ARM64 支持（v0.4）**：Desktop 工程为纯托管 + `win-arm64` NativeAOT 构建图；本机 `dotnet publish -r win-arm64 -p:NativeAot=true` 因缺少 `Microsoft.VisualStudio.Component.VC.Tools.ARM64` 在原生链接阶段失败，工作流会自动补装该组件。桌面代码不依赖架构相关逻辑，窗口图标由 `AppIcon.CreateBitmap` 生成，SimdCodecs 自带 ARM64 矢量路径。
+- 本地产物：`artifacts/publish/win-x64-nativeaot/Picasa.AwA.exe`、`artifacts/publish/android-arm64/Picasa.AwA-android-arm64-nativeaot.apk`、`artifacts/publish/android-x64/Picasa.AwA-android-x64-nativeaot.apk`；图标源文件位于 `assets/`，Android 启动图标位于 `src/Picasa.AwA.Android/Resources/mipmap-xxxhdpi/ic_launcher.png`。
 
 ---
 
