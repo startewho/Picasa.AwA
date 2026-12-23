@@ -68,6 +68,24 @@
 
 > 以上为整个预览进程峰值（含 .NET 运行时、无头软件渲染与 UI）。新增自动化测试 `Direct_bitmap_decode_uses_budget_tiers_and_returns_bgra_bitmap`、`Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent`、`Direct_thumbnail_decode_is_small_and_bounded` 覆盖预算分级、直接 BGRA 输出、预览→100% 自动提升与缩略图尺寸。
 
+### 0.10 UI 细节修正与程序图标
+
+| 反馈 | 修正 |
+|---|---|
+| 主界面右下方“打开文件夹”与“选择图片文件”没有左对齐 | `.sidebar-open-btn` 改为 `justify-content:flex-start; padding: 0 12px; gap: 8px;`；新增 `.sidebar-file-btn` 使用相同的左内边距、图标尺寸（16px）、间距（8px）与字号（13px），两行图标与文字起点完全对齐 |
+| 打开文件的图标需要修改 | 所有“选择图片/选择图片文件”的入口（侧栏底部、空状态主/次按钮、顶栏桌面文件按钮、移动端主按钮）由 `ArcIcons.FilePlus` 改为 `ArcIcons.FileImage`（图片文件语义） |
+| 生成程序没有图标 | 新增 `AppIcon.CreateBitmap(size)` 程序化渲染品牌图标（蓝紫渐变圆角底 + 白色照片框/太阳/山峰，3×3 超采样）；`tools/Picasa.AwA.Preview --gen-icons` 生成 16–256 多尺寸 PNG 与多分辨率 PNG-ICO：`assets/app.ico`、`assets/app-icon.png`、`assets/app-icon-64.png`。Desktop 设置 `<ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>` 并在 `WindowOptions.Icon` 设置 256px 位图；Android 设置 `<ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>`；已验证发布后的 `Picasa.AwA.exe` 可通过 `Icon.ExtractAssociatedIcon` 提取到 32×32 品牌图标，真实窗口标题栏与任务栏图标一致 |
+| 查看界面底部预览列表开关图标是左右结构 | 查看器顶栏的胶片带开关由 `ArcIcons.PanelRight`（右侧栏、左右结构）改为 `ArcIcons.Rows2`（上下两行、上下结构），语义与底部预览带一致 |
+
+### 0.11 GitHub 发布工作流
+
+- 新增 `.github/workflows/release.yml`：
+  - 触发：`push` 标签 `v*`；`workflow_dispatch`（`version` 输入 + `publish_release` 开关，默认只产出 workflow artifacts，不创建 Release）。
+  - `desktop-nativeaot`（windows-latest）：.NET 10+11 → 运行测试 → `dotnet publish ... -p:NativeAot=true -r win-x64` → 打包 `Picasa.AwA-<version>-win-x64-nativeaot.zip`（exe + README + LICENSE）。
+  - `android-nativeaot`（windows-latest）：.NET 10+11 + Temurin JDK 17 + `dotnet workload install android` → `dotnet publish -c Release -f net11.0-android -p:AndroidPackageFormat=apk`；支持通过 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 注入发布签名，否则默认调试签名；重命名并上传 APK。
+  - `release`（ubuntu-latest，`contents: write`）：下载两份 artifact，生成 `SHA256SUMS.txt`，`softprops/action-gh-release@v2` 创建 Release（`tag_name` 统一规范为 `v<version>`）。
+- 本地产物与 CI 一致：`artifacts/publish/win-x64-nativeaot/Picasa.AwA.exe`、`artifacts/publish/android-nativeaot/com.picasaawa.viewer-Signed.apk`；图标源文件位于 `assets/`，Android 启动图标位于 `src/Picasa.AwA.Android/Resources/mipmap-xxxhdpi/ic_launcher.png`。
+
 ---
 
 ## 0. v0.2 变更：NativeAOT、Android 与响应式（已实现）

@@ -1,0 +1,290 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (with or without leading v), e.g. 0.3.1'
+        required: true
+        default: '0.3.1-preview'
+      publish_release:
+        description: 'Create a GitHub Release for tag v<version> from this run'
+        type: boolean
+        required: false
+        default: false
+
+env:
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  desktop-nativeaot:
+    name: Desktop NativeAOT (${{ matrix.rid }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+          - rid: win-arm64
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Compute version
+        run: |
+          $v = "$env:VERSION" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($v)) { throw 'Release version is empty.' }
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Building Picasa.AwA $v (${{ matrix.rid }})"
+
+      - name: Run tests (win-x64 only)
+        if: matrix.rid == 'win-x64'
+        run: dotnet test tests/Picasa.AwA.Tests/Picasa.AwA.Tests.csproj -c Release --nologo
+
+      - name: Ensure MSVC ARM64 build tools
+        if: matrix.rid == 'win-arm64'
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw 'vswhere.exe not found; Visual Studio is required for NativeAOT.' }
+          $hasArm64 = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if ($hasArm64) {
+            Write-Host "ARM64 MSVC tools already installed: $hasArm64"
+            exit 0
+          }
+          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $installPath) { throw 'No Visual Studio installation with MSVC x64 tools was found.' }
+          $setup = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          Write-Host "Installing Microsoft.VisualStudio.Component.VC.Tools.ARM64 into $installPath ..."
+          $proc = Start-Process -FilePath $setup -ArgumentList @(
+            'modify', '--installPath', "`"$installPath`"",
+            '--add', 'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
+            '--quiet', '--norestart', '--wait'
+          ) -Wait -PassThru
+          Write-Host "VS installer exit code: $($proc.ExitCode)"
+          $hasArm64After = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $hasArm64After) { throw 'Failed to install MSVC ARM64 build tools (Microsoft.VisualStudio.Component.VC.Tools.ARM64).' }
+
+      - name: Publish Desktop NativeAOT (${{ matrix.rid }})
+        run: |
+          dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj `
+            -c Release -r ${{ matrix.rid }} -p:NativeAot=true -p:Version=$env:APP_VERSION -o out/desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Desktop zip
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $stage = "out/package/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item out/desktop/Picasa.AwA.exe $stage
+          Copy-Item README.md, LICENSE $stage
+          $zip = "out/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+          Get-Item $zip | Select-Object FullName, Length
+
+      - name: Upload Desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}-nativeaot
+          path: out/Picasa.AwA-*-${{ matrix.rid }}-nativeaot.zip
+          if-no-files-found: error
+
+  android-nativeaot:
+    name: Android NativeAOT (${{ matrix.rid }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: android-arm64
+            abi: arm64-v8a
+          - rid: android-x64
+            abi: x86_64
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install .NET Android workload
+        run: dotnet workload install android
+
+      - name: Show Android toolchain
+        run: |
+          dotnet --info
+          "JAVA_HOME=$env:JAVA_HOME"
+          "ANDROID_HOME=$env:ANDROID_HOME"
+          "ANDROID_SDK_ROOT=$env:ANDROID_SDK_ROOT"
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $null }
+          if ($sdk -and (Test-Path "$sdk/ndk")) {
+            Write-Host 'Installed NDKs:'
+            Get-ChildItem "$sdk/ndk" | Select-Object -ExpandProperty Name
+          }
+
+      - name: Compute version
+        run: |
+          $v = "$env:VERSION" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($v)) { throw 'Release version is empty.' }
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Publish Android NativeAOT APK (${{ matrix.rid }})
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $publishArgs = @(
+            'publish', 'src/Picasa.AwA.Android/Picasa.AwA.Android.csproj',
+            '-c', 'Release', '-f', 'net11.0-android', '-r', $rid,
+            '-p:AndroidPackageFormat=apk',
+            "-p:Version=$env:APP_VERSION",
+            '-p:ContinuousIntegrationBuild=true',
+            '-o', "out/$rid"
+          )
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $null }
+          if ($sdk) { $publishArgs += "-p:AndroidSdkDirectory=$sdk" }
+          if ($env:JAVA_HOME) { $publishArgs += "-p:JavaSdkDirectory=$env:JAVA_HOME" }
+
+          $releaseSigned = $false
+          if ($env:ANDROID_KEYSTORE_BASE64) {
+            if (-not $env:ANDROID_KEYSTORE_PASSWORD -or -not $env:ANDROID_KEY_ALIAS -or -not $env:ANDROID_KEY_PASSWORD) {
+              throw 'ANDROID_KEYSTORE_BASE64 is set, but ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD are incomplete.'
+            }
+            $keystore = Join-Path $env:RUNNER_TEMP "release-$rid.keystore"
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
+            $publishArgs += @(
+              '-p:AndroidKeyStore=true',
+              "-p:AndroidSigningKeyStore=$keystore",
+              "-p:AndroidSigningStorePass=$env:ANDROID_KEYSTORE_PASSWORD",
+              "-p:AndroidSigningKeyAlias=$env:ANDROID_KEY_ALIAS",
+              "-p:AndroidSigningKeyPass=$env:ANDROID_KEY_PASSWORD"
+            )
+            $releaseSigned = $true
+          }
+
+          & dotnet @publishArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($releaseSigned) {
+            "ANDROID_SIGNING=$rid=release-keystore" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            "ANDROID_SIGNING=$rid=debug-keystore" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+          $apk = Get-ChildItem "out/$rid" -Filter '*-Signed.apk' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $apk) { throw "No signed APK was produced for $rid." }
+          New-Item -ItemType Directory -Force out/package | Out-Null
+          $dest = "out/package/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot.apk"
+          Copy-Item $apk.FullName $dest
+          if (-not $releaseSigned -and (Test-Path "out/$rid/mapping.txt")) {
+            Copy-Item "out/$rid/mapping.txt" "out/package/mapping-$rid.txt"
+          }
+          Get-Item $dest | Select-Object FullName, Length
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.rid }}-nativeaot
+          path: out/package/*
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [desktop-nativeaot, android-nativeaot]
+    if: github.ref_type == 'tag' || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            v="${INPUT_VERSION#v}"
+            tag="v${v}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $tag"
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          ls -la
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Picasa.AwA ${{ steps.tag.outputs.tag }}
+          generate_release_notes: true
+          prerelease: ${{ contains(steps.tag.outputs.tag, '-') }}
+          fail_on_unmatched_files: true
+          body: |
+            ## Picasa.AwA ${{ steps.tag.outputs.tag }}
+
+            AwAUI 纯 C# 代码优先看图软件，Windows 桌面与 Android 均为 NativeAOT。
+
+            ### 下载
+            - `Picasa.AwA-*-win-x64-nativeaot.zip`：Windows x64 原生可执行文件（CoreCLR NativeAOT）。
+            - `Picasa.AwA-*-win-arm64-nativeaot.zip`：Windows ARM64 原生可执行文件（CoreCLR NativeAOT）。
+            - `Picasa.AwA-*-android-arm64-nativeaot.apk`：Android arm64-v8a NativeAOT APK（.NET 11 for Android）。
+            - `Picasa.AwA-*-android-x64-nativeaot.apk`：Android x86_64 NativeAOT APK（.NET 11 for Android）。
+            - `SHA256SUMS.txt`：校验和。
+
+            解压 Windows zip 后运行 `Picasa.AwA.exe`，可传入文件夹或图片路径。
+
+            ### 说明
+            - Android 按 ABI 分开打包：`android-arm64` 仅包含 `lib/arm64-v8a/libPicasa.AwA.Android.so`，`android-x64` 仅包含 `lib/x86_64/libPicasa.AwA.Android.so`。
+            - Android 构建默认使用 .NET Android 调试签名；若仓库配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` secrets，则使用发布签名。
+            - HEIC/HEVC 解码受专利约束，详见仓库 README；可通过 `-p:EnableHeif=false` 关闭后自行构建。
+            - Android 端尚未在真机/模拟器上完成实机验收，请以实际设备测试结果为准。
+          files: |
+            dist/*.zip
+            dist/*.apk
+            dist/SHA256SUMS.txt
