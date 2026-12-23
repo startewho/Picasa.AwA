@@ -27,6 +27,13 @@ public static class Program
             Console.WriteLine("Generated sample images in " + gen);
             return 0;
         }
+        string? genBig = Option(args, "--gen-big");
+        if (genBig is not null)
+        {
+            SampleImages.GenerateBig(genBig);
+            Console.WriteLine("Generated 24MP sample in " + genBig);
+            return 0;
+        }
 
         string? folder = Option(args, "--folder");
         string outPath = Option(args, "--out") ?? "artifacts/preview.png";
@@ -40,6 +47,7 @@ public static class Program
         PicasaApplication.StartupArgument = folder;
         PicasaApplication.AutoOpenIndex = viewer;
         PicasaApplication.AutoOpenInfo = Array.IndexOf(args, "--info") >= 0;
+        PicasaApplication.ForceLightTheme = Array.IndexOf(args, "--light") >= 0;
 
         var platform = new HeadlessPlatform { DefaultScale = scale };
         var window = (HeadlessWindow)platform.CreateWindow(new WindowOptions { Title = "Picasa.AwA", Size = new Size(width, height) });

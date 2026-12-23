@@ -37,9 +37,17 @@ public sealed record QuickFolder(string Label, string Path);
 
 public static class AppLimits
 {
-    /// <summary>Maximum pixels decoded into one display frame. Desktop is larger; mobile trades resolution for memory safety.</summary>
-    public static long DisplayPixels => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 12_000_000 : 48_000_000;
-    public static long AnimationPixels => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 2_500_000 : 6_000_000;
-    public const int StripThumbEdge = 256;
-    public const int GridThumbEdge = 512;
+    private static bool Mobile => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+
+    /// <summary>Initial decode budget: enough for fit-to-window viewing without paying full-resolution memory up front.</summary>
+    public static long PreviewPixels => Mobile ? 3_000_000 : 8_000_000;
+
+    /// <summary>Full-detail budget when the user zooms in; still bounded so a huge image can never exhaust memory.</summary>
+    public static long DisplayPixels => Mobile ? 8_000_000 : 24_000_000;
+
+    /// <summary>Animations keep a tighter budget so frame buffers never pile up.</summary>
+    public static long AnimationPixels => Mobile ? 1_500_000 : 4_000_000;
+
+    public const int StripThumbEdge = 192;
+    public const int GridThumbEdge = 384;
 }

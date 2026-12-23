@@ -137,6 +137,61 @@ public sealed class ImagingTests
         Assert.Equal(0, frames[0].Index);
         Assert.Equal(1, frames[1].Index);
         Assert.True(frames[0].Duration >= TimeSpan.FromMilliseconds(20));
-        Assert.False(frames[0].Image.Pixels.AsSpan().SequenceEqual(frames[1].Image.Pixels));
+        Assert.Equal(80, frames[0].Image.Width);
+        Assert.Equal(60, frames[0].Image.Height);
+        bool differs = false;
+        for (int y = 0; y < frames[0].Image.Height && !differs; y++)
+            differs = !frames[0].Image.GetRow(y).SequenceEqual(frames[1].Image.GetRow(y));
+        Assert.True(differs, "animation frames should differ");
+        foreach (var f in frames) f.Image.Dispose();
+    }
+
+    [Fact]
+    public async Task Direct_bitmap_decode_uses_budget_tiers_and_returns_bgra_bitmap()
+    {
+        var codec = new ImageCodecService();
+        var dir = TestFiles.CreateLargeImageDirectory(3000, 2000);
+        var item = MediaItem.FromPath(Path.Combine(dir, "large-photo.jpg"));
+
+        // Preview tier: must fit the 1.5 MP budget (3000x2000 → 1500x1000 at 1/2 scale).
+        var preview = await codec.DecodeFrameToBitmapAsync(item, 0, 1_500_000);
+        try
+        {
+            Assert.True(preview.WasDownscaled);
+            Assert.Equal(3000, preview.SourceWidth);
+            Assert.Equal(2000, preview.SourceHeight);
+            Assert.True((long)preview.Width * preview.Height <= 1_500_000);
+            Assert.Equal(preview.Width, preview.Bitmap.Width);
+            Assert.Equal(preview.Height, preview.Bitmap.Height);
+            Assert.Equal(AwAUI.Graphics.PixelFormat.Bgra8888, preview.Bitmap.Format);
+            Assert.Equal(255, preview.Bitmap.GetRow(10)[15]);
+        }
+        finally { preview.Bitmap.Dispose(); }
+
+        // Full tier: budget covers all 6 MP, so the bitmap is decoded at native resolution.
+        var full = await codec.DecodeFrameToBitmapAsync(item, 0, 12_000_000);
+        try
+        {
+            Assert.False(full.WasDownscaled);
+            Assert.Equal(3000, full.Width);
+            Assert.Equal(2000, full.Height);
+            Assert.Equal(3000 * 4, full.Bitmap.RowBytes);
+        }
+        finally { full.Bitmap.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Direct_thumbnail_decode_is_small_and_bounded()
+    {
+        var codec = new ImageCodecService();
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg"));
+        var (bmp, embedded) = await codec.DecodeThumbnailToBitmapAsync(item, 192);
+        try
+        {
+            Assert.False(embedded);
+            Assert.True(bmp.Width <= 192 && bmp.Height <= 192);
+            Assert.Equal(192, Math.Max(bmp.Width, bmp.Height));
+        }
+        finally { bmp.Dispose(); }
     }
 }

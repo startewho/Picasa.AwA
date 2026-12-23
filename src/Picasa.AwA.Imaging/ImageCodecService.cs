@@ -12,10 +12,8 @@ using Sdcb.SimdCodecs.Exif;
 
 namespace Picasa.AwA.Imaging;
 
-public sealed record AnimationFrame(int Index, int FrameCount, int Loop, DecodedImage Image, TimeSpan Duration);
-
 /// <summary>SimdCodecs-backed inspection, thumbnail, frame and animation decoding.</summary>
-public sealed class ImageCodecService
+public sealed partial class ImageCodecService
 {
     private sealed class SessionLease(ImageDecoder decoder) : IDisposable
     {
@@ -447,77 +445,5 @@ public sealed class ImageCodecService
             return PixelOps.RgbaToBgraPremultiplied(rgba, w * h);
         }
     }
-
-    // ----------------------------------------------------------------- animation
-
-    /// <summary>
-    /// Plays an animation sequentially through one decoder session. The callback runs on the decoding worker thread;
-    /// the caller must marshal UI work itself. Frame timing is applied between callbacks.
-    /// </summary>
-    public async Task PlayAnimationAsync(MediaItem item, long maxPixels, Action<AnimationFrame> onFrame, CancellationToken ct)
-    {
-        maxPixels = Math.Max(65_536, maxPixels);
-        using var lease = await OpenLeaseAsync(item, ct).ConfigureAwait(false);
-        var decoder = lease.Decoder;
-        int count = decoder.FrameCount;
-        if (count <= 1)
-        {
-            using var single = decoder.GetFrame(0).Decode(new DecodeOptions { ApplyOrientation = true }, ct);
-            var px = ConvertToBgra(single, out var tm);
-            onFrame(new AnimationFrame(0, 1, 0, new DecodedImage { Width = single.Width, Height = single.Height, Stride = single.Width * 4, Pixels = px, ToneMapped = tm }, TimeSpan.FromSeconds(3)));
-            return;
-        }
-        int loopCount = decoder.LoopCount ?? 0; // 0 = infinite per animation conventions
-        var firstInfo = decoder.GetFrame(0).Info;
-        int sd = ChooseScale(firstInfo, maxPixels, targetEdge: 0);
-        var options = new DecodeOptions { ApplyOrientation = true, ScaleDenominator = sd };
-        bool scaleWorks = true;
-        int loop = 0;
-        while (!ct.IsCancellationRequested)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                var frame = decoder.GetFrame(i);
-                IDecodedImage decoded;
-                if (scaleWorks)
-                {
-                    try
-                    {
-                        decoded = frame.Decode(options, ct);
                     }
-                    catch (Exception ex) when (sd > 1 && ex is NotSupportedException or InvalidDataException)
-                    {
-                        scaleWorks = false;
-                        decoded = frame.Decode(new DecodeOptions { ApplyOrientation = true }, ct);
-                    }
-                }
-                else
-                {
-                    decoded = frame.Decode(new DecodeOptions { ApplyOrientation = true }, ct);
-                }
-                DecodedImage image;
-                using (decoded)
-                {
-                    var px = ConvertToBgra(decoded, out var tm);
-                    int w = decoded.Width, h = decoded.Height;
-                    if ((double)w * h > maxPixels)
-                    {
-                        int edge = (int)Math.Sqrt(maxPixels);
-                        var (tw, th) = PixelOps.FitWithin(w, h, edge);
-                        px = PixelOps.ResizeBgra(px, w, h, w * 4, tw, th);
-                        w = tw; h = th;
-                    }
-                    image = new DecodedImage { Width = w, Height = h, Stride = w * 4, Pixels = px, ToneMapped = tm, WasDownscaled = sd > 1 || w != frame.Info.Width };
-                }
-                var duration = frame.Duration ?? TimeSpan.FromMilliseconds(100);
-                if (duration < TimeSpan.FromMilliseconds(20)) duration = TimeSpan.FromMilliseconds(20);
-                if (duration > TimeSpan.FromSeconds(30)) duration = TimeSpan.FromSeconds(30);
-                onFrame(new AnimationFrame(i, count, loop, image, duration));
-                await Task.Delay(duration, ct).ConfigureAwait(false);
-            }
-            loop++;
-            if (loopCount > 0 && loop >= loopCount) break;
-        }
-    }
 }

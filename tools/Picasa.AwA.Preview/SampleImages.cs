@@ -100,6 +100,12 @@ internal static class SampleImages
         File.WriteAllBytes(path, buffer.WrittenSpan.ToArray());
     }
 
+    public static void GenerateBig(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        Save(Path.Combine(folder, "big-24mp.jpg"), 6000, 4000, Lagoon, ImageFormat.Jpeg, 88);
+    }
+
     private static void Save(string path, int w, int h, Func<int, int, int, int, (byte R, byte G, byte B)> pixel, ImageFormat format, int jpegQuality = 0)
     {
         var pixels = new byte[w * h * 4];

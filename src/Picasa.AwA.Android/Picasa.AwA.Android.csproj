@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-android</TargetFramework>
+    <!-- .NET 11 for Android 的 NativeAOT 运行时（Microsoft.Android.Runtime.NativeAOT.37）。 -->
+    <TargetFramework>net11.0-android</TargetFramework>
     <OutputType>Exe</OutputType>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <ApplicationId>com.picasaawa.viewer</ApplicationId>
@@ -9,9 +10,9 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <RootNamespace>Picasa.AwA.Android</RootNamespace>
     <AssemblyName>Picasa.AwA.Android</AssemblyName>
-    <!-- Release 使用 .NET for Android 的 AOT 编译；共享层本身满足 NativeAOT 约束。 -->
-    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
-    <AndroidEnableProfiledAot Condition="'$(Configuration)' == 'Release'">true</AndroidEnableProfiledAot>
+    <!-- Android 端使用 CoreCLR NativeAOT（.NET 11 Android NativeAOT 实验支持）。 -->
+    <PublishAot>true</PublishAot>
+    <UseMonoRuntime>false</UseMonoRuntime>
   </PropertyGroup>
 
   <ItemGroup>

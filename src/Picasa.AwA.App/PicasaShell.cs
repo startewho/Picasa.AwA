@@ -21,7 +21,6 @@ public sealed class PicasaShell : Component
         if (root is not null)
         {
             ArcTheme.Attach(root);
-            ArcTheme.Apply(t => t.Dark().Accent(ArcAccentPreset.Blue));
             SchedulePostDrain();
         }
         try { _store.ConfigureStorage(Platform.Paths); } catch { }
@@ -58,10 +57,16 @@ public sealed class PicasaShell : Component
     protected override Node Build()
     {
         var screen = _store.Screen.Value;
+        bool light = _store.IsLightTheme.Value;
+        UseEffect(() =>
+        {
+            if (HostWindow is { } window) window.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
+            return (Action?)null;
+        }, light);
         Node content = screen == AppScreen.Viewer ? new ViewerBody() : new LibraryView();
         return Provide(_store, new Div
         {
-            Class = "picasa-app",
+            Class = ClassValue.Cx("picasa-app", ("theme-light", light)),
             TabIndex = 0,
             OnKeyDown = OnRootKeyDown,
             Children =

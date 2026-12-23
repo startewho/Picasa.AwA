@@ -34,6 +34,7 @@ internal sealed class Filmstrip : Component
     private readonly HashSet<string> _failed = new(StringComparer.Ordinal);
     private CancellationTokenSource _loadCts = new();
     private bool _attached;
+    private bool _lightTheme;
     private bool _hasLayout;
     private double _width;
     private double _height;
@@ -94,6 +95,7 @@ internal sealed class Filmstrip : Component
         _store = store;
         _entries = store.Entries.Value;
         _activeIndex = store.ActiveIndex.Value;
+        _lightTheme = store.IsLightTheme.Value;
         UseEffect(() =>
         {
             ResetForEntries();
@@ -117,6 +119,7 @@ internal sealed class Filmstrip : Component
                     Class = "filmstrip-canvas",
                     TabIndex = 0,
                     Draw = _paint,
+                    AlwaysRepaint = true,
                     ClipToBounds = true,
                     OnPointerDown = _pointerDown,
                     OnPointerMove = _pointerMove,
@@ -337,7 +340,15 @@ internal sealed class Filmstrip : Component
     {
         var dc = ctx.DrawingContext;
         var box = ctx.ContentBox;
-        dc.FillRect(box, Color.FromRgb(13, 15, 19));
+        bool light = _lightTheme;
+        var bgColor = light ? Color.FromRgb(244, 246, 249) : Color.FromRgb(13, 15, 19);
+        var cellColor = light ? Color.FromRgb(255, 255, 255) : Color.FromRgb(21, 24, 30);
+        var activeCellColor = light ? Color.FromRgb(214, 228, 252) : Color.FromRgb(27, 36, 51);
+        var glyphColor = light ? Color.FromRgb(154, 165, 182) : Color.FromRgb(57, 65, 79);
+        var failedGlyphColor = light ? Color.FromRgb(196, 84, 98) : Color.FromRgb(158, 82, 93);
+        var cutoutColor = light ? Color.FromRgb(238, 241, 246) : Color.FromRgb(20, 23, 29);
+        var accentColor = light ? Color.FromRgb(47, 111, 228) : Color.FromRgb(95, 156, 255);
+        dc.FillRect(box, bgColor);
         if (!_hasLayout || _entries.Count == 0) return;
 
         float ox = box.Left, oy = box.Top;
@@ -352,7 +363,7 @@ internal sealed class Filmstrip : Component
             var entry = _entries[i];
             string id = entry.Item.Id;
             var cell = new Rect((float)x, (float)y, (float)w, (float)h);
-            dc.FillRect(cell, active ? Color.FromRgb(27, 36, 51) : Color.FromRgb(21, 24, 30));
+            dc.FillRect(cell, active ? activeCellColor : cellColor);
 
             const float inset = 4f;
             var inner = new Rect((float)x + inset, (float)y + inset, (float)w - inset * 2, (float)h - inset * 2);
@@ -366,11 +377,11 @@ internal sealed class Filmstrip : Component
             else
             {
                 bool failed = _failed.Contains(id) || entry.Error is not null;
-                var glyph = failed ? Color.FromRgb(158, 82, 93) : Color.FromRgb(57, 65, 79);
+                var glyph = failed ? failedGlyphColor : glyphColor;
                 float cx = (float)(x + w / 2.0), cy = (float)(y + h / 2.0);
                 dc.FillRect(new Rect(cx - 11, cy - 8, 22, 16), glyph);
-                dc.FillRect(new Rect(cx - 7, cy - 4, 6, 6), Color.FromRgb(20, 23, 29));
-                dc.FillRect(new Rect(cx + 2, cy + 1, 8, 5), Color.FromRgb(20, 23, 29));
+                dc.FillRect(new Rect(cx - 7, cy - 4, 6, 6), cutoutColor);
+                dc.FillRect(new Rect(cx + 2, cy + 1, 8, 5), cutoutColor);
             }
 
             // Status dot / corner badge.
@@ -384,7 +395,7 @@ internal sealed class Filmstrip : Component
 
             if (active)
             {
-                var accent = Color.FromRgb(95, 156, 255);
+                var accent = accentColor;
                 const float t = 2f;
                 dc.FillRect(new Rect((float)x, (float)y, (float)w, t), accent);
                 dc.FillRect(new Rect((float)x, (float)(y + h - t), (float)w, t), accent);

@@ -34,8 +34,9 @@ public sealed class UiTests
         }
     }
 
-    private static Session Start(int width = 1100, int height = 760, double scale = 1.0)
+    private static Session Start(int width = 1100, int height = 760, double scale = 1.0, bool? forceLight = null)
     {
+        PicasaApplication.ForceLightTheme = forceLight ?? false;
         var platform = new HeadlessPlatform { DefaultScale = scale };
         var window = (HeadlessWindow)platform.CreateWindow(new WindowOptions { Title = "Picasa.AwA Tests", Size = new Size(width, height) });
         var renderer = new SoftwareRenderBackend();
@@ -248,6 +249,46 @@ public sealed class UiTests
         ClickAt(s, buttons[1].GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => (ByClass(s, "frame-pager")?.TextContent ?? "").Contains("第 2 / 2 页"), 12000), "page did not advance");
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Theme_toggle_switches_between_light_and_dark_and_updates_label()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        using var s = Start(1100, 760, 1.0, forceLight: false);
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("a-gradient.png")));
+        var rootNode = ByClass(s, "picasa-app");
+        Assert.NotNull(rootNode);
+        Assert.False(rootNode!.HasClass("theme-light"));
+
+        Element? FindToggle(string label) => All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == label).FirstOrDefault();
+        var toLight = FindToggle("切换到亮色主题");
+        Assert.NotNull(toLight);
+        ClickAt(s, toLight!.GetBoundingClientRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "picasa-app")?.HasClass("theme-light") == true), "light theme class was not applied");
+        var toDark = FindToggle("切换到暗色主题");
+        Assert.NotNull(toDark);
+        ClickAt(s, toDark!.GetBoundingClientRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "picasa-app")?.HasClass("theme-light") == false), "dark theme class was not restored");
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent()
+    {
+        PicasaApplication.StartupArgument = TestFiles.LargeImageDirectory;
+        PicasaApplication.AutoOpenIndex = 0;
+        using var s = Start(1100, 760, 1.0, forceLight: false);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-note") is { } note && note.TextContent.Contains("预览分辨率"), 15000), "preview resolution note missing");
+        var actual = All(s, e => e.HasClass("btn") && e.TextContent.Trim() == "1:1").FirstOrDefault();
+        Assert.NotNull(actual);
+        ClickAt(s, actual!.GetBoundingClientRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "zoom-chip")?.TextContent.Contains("100%") == true, 12000), "zoom did not switch to 100%");
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-note") is null, 20000), "full-resolution detail was not loaded after zooming to 100%");
+        var text = s.Root.RootElement.TextContent;
+        Assert.Contains("4000×3000", text);
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
     }
 

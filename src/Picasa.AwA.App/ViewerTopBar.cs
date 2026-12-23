@@ -17,6 +17,7 @@ internal sealed class ViewerTopBar : Component
         bool infoOpen = store.InfoOpen.Value;
         bool stripOpen = store.FilmstripOpen.Value;
         bool playing = store.IsAnimationPlaying.Value;
+        bool light = store.IsLightTheme.Value;
 
         string name = "图片";
         string sub = "";
@@ -45,8 +46,9 @@ internal sealed class ViewerTopBar : Component
         right.Add(Ui.IconButton(ArcIcons.Heart, fav ? "取消收藏" : "收藏", _ => store.ToggleFavoriteCurrent(), favorited: fav, size: "18px"));
         right.Add(Ui.IconButton(ArcIcons.Info, infoOpen ? "隐藏信息" : "图片信息", _ => store.InfoOpen.Value = !store.InfoOpen.Value, active: infoOpen, size: "18px", tooltip: "图片信息（I）"));
         right.Add(Ui.IconButton(ArcIcons.PanelRight, stripOpen ? "隐藏预览带" : "显示预览带", _ => store.FilmstripOpen.Value = !store.FilmstripOpen.Value, active: stripOpen, size: "18px", tooltip: "底部缩略图预览带（F）"));
+        right.Add(Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? "切换到暗色主题" : "切换到亮色主题", _ => store.ToggleTheme(), size: "18px"));
 
-        return new Div
+        var bar = new Div
         {
             Class = "topbar viewer-topbar",
             Children =
@@ -75,7 +77,10 @@ internal sealed class ViewerTopBar : Component
                 },
                 new Div { Class = "topbar-spacer" },
                 new Div { Class = "topbar-group zoom-group", Children = right },
+                new WindowControls(),
             ],
         };
+        bar.Attributes["data-window-region"] = "caption";
+        return bar;
     }
 }

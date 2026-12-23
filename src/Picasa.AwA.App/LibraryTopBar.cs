@@ -12,6 +12,7 @@ internal sealed class LibraryTopBar : Component
         var store = Use<AppStore>();
         var platform = Platform;
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        bool light = store.IsLightTheme.Value;
 
         var searchBox = new Div
         {
@@ -31,8 +32,9 @@ internal sealed class LibraryTopBar : Component
                 },
             ],
         };
+        searchBox.Attributes["data-window-region"] = "client";
 
-        return new Div
+        var bar = new Div
         {
             Class = "topbar",
             Children =
@@ -69,6 +71,7 @@ internal sealed class LibraryTopBar : Component
                 },
                 searchBox,
                 new Div { Class = "topbar-spacer" },
+                Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? "切换到暗色主题" : "切换到亮色主题", _ => store.ToggleTheme(), size: "18px"),
                 new Div
                 {
                     Class = "topbar-group desktop-only",
@@ -77,7 +80,11 @@ internal sealed class LibraryTopBar : Component
                         Ui.IconButton(ArcIcons.FilePlus, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
                     ],
                 },
+                new WindowControls(),
             ],
         };
+        // The whole bar is the custom caption area; interactive children (buttons, input) resolve as client.
+        bar.Attributes["data-window-region"] = "caption";
+        return bar;
     }
 }

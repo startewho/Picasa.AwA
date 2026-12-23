@@ -1,9 +1,59 @@
 using System;
+using AwAUI;
+using AwAUI.Graphics;
 
 namespace Picasa.AwA.Imaging;
 
 internal static class PixelOps
 {
+    /// <summary>Area-average downscale from one premultiplied BGRA Bitmap straight into a smaller Bitmap.</summary>
+    public static unsafe Bitmap ResizeBitmap(Bitmap src, int dw, int dh)
+    {
+        if (dw <= 0 || dh <= 0) throw new ArgumentOutOfRangeException(nameof(dw));
+        dw = Math.Min(dw, src.Width);
+        dh = Math.Min(dh, src.Height);
+        var dst = new Bitmap(new PixelSize(dw, dh), AwAUI.Graphics.PixelFormat.Bgra8888);
+        try
+        {
+            byte* sp = (byte*)src.Address;
+            byte* dp = (byte*)dst.Address;
+            int ss = src.RowBytes, ds = dw * 4;
+            int sw = src.Width, sh = src.Height;
+            for (int y = 0; y < dh; y++)
+            {
+                int y0 = (int)((long)y * sh / dh);
+                int y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * sh / dh));
+                if (y1 > sh) y1 = sh;
+                byte* drow = dp + (long)y * ds;
+                for (int x = 0; x < dw; x++)
+                {
+                    int x0 = (int)((long)x * sw / dw);
+                    int x1 = Math.Max(x0 + 1, (int)((long)(x + 1) * sw / dw));
+                    if (x1 > sw) x1 = sw;
+                    long b = 0, g = 0, r = 0, a = 0, n = 0;
+                    for (int sy = y0; sy < y1; sy++)
+                    {
+                        byte* srow = sp + (long)sy * ss;
+                        for (int sx = x0; sx < x1; sx++)
+                        {
+                            byte* p = srow + (long)sx * 4;
+                            b += p[0]; g += p[1]; r += p[2]; a += p[3]; n++;
+                        }
+                    }
+                    byte* o = drow + (long)x * 4;
+                    o[0] = (byte)(b / n); o[1] = (byte)(g / n); o[2] = (byte)(r / n); o[3] = (byte)(a / n);
+                }
+            }
+            dst.Invalidate();
+            return dst;
+        }
+        catch
+        {
+            dst.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Converts RGBA straight-alpha 8-bit to BGRA premultiplied 8-bit.</summary>
     public static byte[] RgbaToBgraPremultiplied(byte[] rgba, int pixelCount)
     {

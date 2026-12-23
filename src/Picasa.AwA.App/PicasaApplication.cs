@@ -17,6 +17,9 @@ public sealed class PicasaApplication : Application
     /// <summary>Headless preview/test hook: open the info panel when entering the viewer.</summary>
     public static bool AutoOpenInfo { get; set; }
 
+    /// <summary>Headless preview/test hook: force light/dark theme at startup (null = use persisted preference).</summary>
+    public static bool? ForceLightTheme { get; set; }
+
     public override void Initialize()
     {
         ArcControls.Register();
@@ -31,5 +34,12 @@ public sealed class PicasaApplication : Application
     {
         options.Title = "Picasa.AwA";
         options.Size = new Size(1440, 900);
+        options.MinWidth = 360;
+        options.MinHeight = 480;
+        // Hide the native title bar and draw our own caption area inside the client area, while keeping
+        // native Win11 rounded corners, shadow, snap layouts, system menu and edge resizing.
+        options.Decorations = WindowDecorations.ExtendClientArea;
+        options.CornerPreference = WindowCornerPreference.Round;
+        options.Theme = WindowTheme.Dark;
     }
 }

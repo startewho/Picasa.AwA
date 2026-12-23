@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using AwA.Arc;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -24,15 +25,18 @@ public sealed class AppStore
     private CancellationTokenSource? _docCts;
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
+    private CancellationTokenSource? _upgradeCts;
     private int _docGen;
     private int _animGen;
     private int _frameGen;
     private int _toastSeq;
+    private bool _upgradeInFlight;
 
     public AppStore()
     {
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
-        _thumbnails = new ThumbnailService(_codec, null, mobile ? 160 : 420);
+        _thumbnails = new ThumbnailService(_codec, null, mobile ? 80 : 220);
+        Stage.DetailRequested += OnDetailRequested;
     }
 
     public ImageCodecService Codec => _codec;
@@ -49,6 +53,7 @@ public sealed class AppStore
     public State<bool> IsBusy { get; } = new(false);
     public State<string> StatusText { get; } = new("");
     public State<string> ToastText { get; } = new("");
+    public State<bool> IsLightTheme { get; } = new(false);
 
     // ---- library view state
     public State<string> SearchQuery { get; } = new("");
@@ -82,6 +87,33 @@ public sealed class AppStore
             LoadLists();
         }
         catch { _listsPath = null; }
+        if (PicasaApplication.ForceLightTheme is { } forced)
+        {
+            bool light = forced;
+            IsLightTheme.Value = light;
+            ApplyTheme(light);
+        }
+        else
+        {
+            ApplyTheme(IsLightTheme.Peek());
+        }
+    }
+
+    public static void ApplyArcTheme(bool light) =>
+        ArcTheme.Apply(t => (light ? t.Light() : t.Dark()).Accent(ArcAccentPreset.Blue));
+
+    public void ApplyTheme(bool light)
+    {
+        IsLightTheme.Value = light;
+        ApplyArcTheme(light);
+        Stage.SetStageTheme(light);
+    }
+
+    public void ToggleTheme()
+    {
+        bool light = !IsLightTheme.Peek();
+        ApplyTheme(light);
+        SaveLists();
     }
 
     /// <summary>Thread-safe: queue work to run on the UI thread during the next drain tick.</summary>
@@ -103,13 +135,17 @@ public sealed class AppStore
         if (_listsPath is null || !File.Exists(_listsPath)) return;
         var fav = new List<string>();
         var rec = new List<string>();
+        bool? light = null;
         foreach (var raw in File.ReadAllLines(_listsPath))
         {
             if (raw.StartsWith("FAV\t", StringComparison.Ordinal)) fav.Add(raw[4..]);
             else if (raw.StartsWith("REC\t", StringComparison.Ordinal)) rec.Add(raw[4..]);
+            else if (raw == "THEME\tlight") light = true;
+            else if (raw == "THEME\tdark") light = false;
         }
         Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
+        if (light is { } saved) IsLightTheme.Value = saved;
     }
 
     private void SaveLists()
@@ -117,7 +153,7 @@ public sealed class AppStore
         if (_listsPath is null) return;
         try
         {
-            var lines = new List<string>();
+            var lines = new List<string> { IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark" };
             foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
             foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
             var tmp = _listsPath + ".tmp";
@@ -219,12 +255,15 @@ public sealed class AppStore
         _docGen++;
         _animGen++;
         _frameGen++;
+        _upgradeInFlight = false;
         try { _docCts?.Cancel(); } catch { }
         try { _animCts?.Cancel(); } catch { }
         try { _frameCts?.Cancel(); } catch { }
+        try { _upgradeCts?.Cancel(); } catch { }
         _docCts?.Dispose(); _docCts = null;
         _animCts?.Dispose(); _animCts = null;
         _frameCts?.Dispose(); _frameCts = null;
+        _upgradeCts?.Dispose(); _upgradeCts = null;
         IsAnimationPlaying.Value = false;
     }
 
@@ -232,10 +271,13 @@ public sealed class AppStore
     {
         _animGen++;
         _frameGen++;
+        _upgradeInFlight = false;
         try { _animCts?.Cancel(); } catch { }
         try { _frameCts?.Cancel(); } catch { }
+        try { _upgradeCts?.Cancel(); } catch { }
         _animCts?.Dispose(); _animCts = null;
         _frameCts?.Dispose(); _frameCts = null;
+        _upgradeCts?.Dispose(); _upgradeCts = null;
         IsAnimationPlaying.Value = false;
     }
 
@@ -693,43 +735,44 @@ public sealed class AppStore
 
         _ = Task.Run(async () =>
         {
+            BitmapDecodeResult? result = null;
             try
             {
                 var scan = await _codec.InspectAsync(item, readMetadata: true, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 if (!scan.IsOk || scan.Header is null) throw new InvalidDataException(scan.Error ?? "无法读取图片信息");
                 var header = scan.Header;
-                Bitmap? bmp;
-                int bw, bh;
-                DecodedImage? decoded = null;
-                if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1)
-                {
-                    // The animation player supplies frame 0; use the full decode for an immediate first frame as well.
-                    decoded = await _codec.DecodeFrameAsync(item, 0, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
-                    bmp = BitmapUtil.FromDecoded(decoded); bw = decoded.Width; bh = decoded.Height;
-                }
-                else
-                {
-                    decoded = await _codec.DecodeFrameAsync(item, 0, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
-                    bmp = BitmapUtil.FromDecoded(decoded); bw = decoded.Width; bh = decoded.Height;
-                }
+                // Start with a fit-oriented preview budget. Full 1:1 detail is loaded only if the user zooms in.
+                result = await _codec.DecodeFrameToBitmapAsync(item, 0, AppLimits.PreviewPixels, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
+                var decoded = result;
                 Post(() =>
                 {
-                    if (gen != _docGen || ct.IsCancellationRequested) return;
+                    if (gen != _docGen || ct.IsCancellationRequested)
+                    {
+                        decoded.Bitmap.Dispose();
+                        return;
+                    }
                     ActiveHeader.Value = header;
                     ActiveExif.Value = scan.Exif;
-                    FrameNote.Value = decoded.WasDownscaled ? BuildDownscaleNote(decoded, header) : (decoded.Note ?? "");
-                    Stage.SetImage(bmp, bw, bh, placeholder: false);
+                    FrameNote.Value = BuildDecodeNote(decoded, upgraded: false);
+                    bool canUpgrade = CanUpgrade(decoded);
+                    double fraction = decoded.SourceWidth > 0 ? (double)decoded.Width / decoded.SourceWidth : 1.0;
+                    Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction);
+                    result = null;
                     Phase.Value = DocumentPhase.Ready;
                     CurrentFrameIndex.Value = 0;
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
                 });
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                result?.Bitmap.Dispose();
+            }
             catch (Exception ex)
             {
+                result?.Bitmap.Dispose();
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested) return;
@@ -742,12 +785,84 @@ public sealed class AppStore
         }, ct);
     }
 
-    private static string BuildDownscaleNote(DecodedImage decoded, ImageHeader header)
+    /// <summary>True when the source has more pixels than the preview tier but still fits the full-detail budget.</summary>
+    private static bool CanUpgrade(BitmapDecodeResult preview)
     {
-        var msg = $"为控制内存，显示分辨率已降采样到 {decoded.Width}×{decoded.Height}";
-        if (decoded.ScaleDenominator > 1) msg += $"（1/{decoded.ScaleDenominator}）";
-        if (decoded.ToneMapped) msg += "；HDR/浮点已色调映射到 SDR";
-        return msg;
+        long sourcePixels = (long)preview.SourceWidth * preview.SourceHeight;
+        return preview.WasDownscaled && sourcePixels > AppLimits.PreviewPixels && sourcePixels <= AppLimits.DisplayPixels;
+    }
+
+    private static string BuildDecodeNote(BitmapDecodeResult result, bool upgraded)
+    {
+        var parts = new List<string>();
+        if (result.WasDownscaled)
+        {
+            parts.Add(upgraded
+                ? $"已提升清晰度：{result.Width}×{result.Height}"
+                : $"预览分辨率 {result.Width}×{result.Height}（放大时自动提升清晰度）");
+        }
+        if (result.ToneMapped) parts.Add("HDR/浮点已色调映射到 SDR");
+        return string.Join(" · ", parts);
+    }
+
+    private void OnDetailRequested()
+    {
+        _ = UpgradeResolutionAsync();
+    }
+
+    /// <summary>Re-decodes the current still/page at full detail when zooming past the preview bitmap's native resolution.</summary>
+    private async Task UpgradeResolutionAsync()
+    {
+        var entries = Entries.Peek();
+        int index = ActiveIndex.Peek();
+        if (index < 0 || index >= entries.Count || Phase.Peek() != DocumentPhase.Ready || _upgradeInFlight) return;
+        var header = ActiveHeader.Peek();
+        if (header is null || header.FrameKind == FrameKind.Animation || header.FrameKind == FrameKind.IconSizes) return;
+        var item = entries[index].Item;
+        int docGen = _docGen;
+        int frame = header.FrameKind == FrameKind.Pages ? Math.Clamp(CurrentFrameIndex.Peek(), 0, Math.Max(0, header.FrameCount - 1)) : 0;
+        _upgradeInFlight = true;
+        try { _upgradeCts?.Cancel(); } catch { }
+        _upgradeCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _upgradeCts = cts;
+        var ct = cts.Token;
+
+        BitmapDecodeResult? result = null;
+        try
+        {
+            result = await Task.Run(() => _codec.DecodeFrameToBitmapAsync(item, frame, AppLimits.DisplayPixels, ct), ct).ConfigureAwait(false);
+            var upgraded = result;
+            result = null;
+            Post(() =>
+            {
+                _upgradeInFlight = false;
+                if (docGen != _docGen || ct.IsCancellationRequested || Phase.Peek() != DocumentPhase.Ready)
+                {
+                    upgraded.Bitmap.Dispose();
+                    return;
+                }
+                // Skip a redundant decode that did not add pixels or enable HDR tone mapping.
+                if (upgraded.Width * (long)upgraded.Height <= (long)Stage.ImageWidth * Stage.ImageHeight && !upgraded.ToneMapped)
+                {
+                    upgraded.Bitmap.Dispose();
+                    return;
+                }
+                FrameNote.Value = BuildDecodeNote(upgraded, upgraded: true);
+                double fraction = upgraded.SourceWidth > 0 ? (double)upgraded.Width / upgraded.SourceWidth : 1.0;
+                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: false, decodedFraction: fraction);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            result?.Bitmap.Dispose();
+            _upgradeInFlight = false;
+        }
+        catch
+        {
+            result?.Bitmap.Dispose();
+            _upgradeInFlight = false;
+        }
     }
 
     private static string FriendlyError(MediaItem item, Exception ex)
@@ -781,12 +896,16 @@ public sealed class AppStore
             {
                 await _codec.PlayAnimationAsync(item, AppLimits.AnimationPixels, frame =>
                 {
-                    if (ct.IsCancellationRequested) return;
-                    var bmp = BitmapUtil.FromDecoded(frame.Image);
+                    var bmp = frame.Image;
+                    if (ct.IsCancellationRequested) { bmp.Dispose(); return; }
                     Post(() =>
                     {
-                        if (agen != _animGen || docGen != _docGen || ct.IsCancellationRequested) return;
-                        Stage.SetAnimationFrame(bmp, frame.Image.Width, frame.Image.Height);
+                        if (agen != _animGen || docGen != _docGen || ct.IsCancellationRequested)
+                        {
+                            bmp.Dispose();
+                            return;
+                        }
+                        Stage.SetAnimationFrame(bmp, bmp.Width, bmp.Height, ownsBitmap: true);
                         CurrentFrameIndex.Value = frame.Index;
                     });
                 }, ct).ConfigureAwait(false);
@@ -847,21 +966,28 @@ public sealed class AppStore
         DocumentError.Value = "";
         _ = Task.Run(async () =>
         {
+            BitmapDecodeResult? decoded = null;
             try
             {
-                var decoded = await _codec.DecodeFrameAsync(item, next, AppLimits.DisplayPixels, ct).ConfigureAwait(false);
-                var bmp = BitmapUtil.FromDecoded(decoded);
+                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, AppLimits.PreviewPixels, ct).ConfigureAwait(false);
+                var loaded = decoded;
                 Post(() =>
                 {
-                    if (fgen != _frameGen || docGen != _docGen || ct.IsCancellationRequested) return;
-                    FrameNote.Value = decoded.WasDownscaled ? BuildDownscaleNote(decoded, header) : (decoded.Note ?? "");
-                    Stage.SetImage(bmp, decoded.Width, decoded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes);
+                    if (fgen != _frameGen || docGen != _docGen || ct.IsCancellationRequested)
+                    {
+                        loaded.Bitmap.Dispose();
+                        return;
+                    }
+                    FrameNote.Value = BuildDecodeNote(loaded, upgraded: false);
+                    double fraction = loaded.SourceWidth > 0 ? (double)loaded.Width / loaded.SourceWidth : 1.0;
+                    Stage.SetImage(loaded.Bitmap, loaded.Width, loaded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes, ownsBitmap: true, canUpgradeDetail: CanUpgrade(loaded), decodedFraction: fraction);
                     Phase.Value = DocumentPhase.Ready;
                 });
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { decoded?.Bitmap.Dispose(); }
             catch (Exception ex)
             {
+                decoded?.Bitmap.Dispose();
                 Post(() =>
                 {
                     if (fgen != _frameGen || docGen != _docGen) return;

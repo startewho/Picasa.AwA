@@ -4,13 +4,147 @@ internal static class AppStyles
 {
     public const string Css = """
         .picasa-app {
+            --app-bg: #0b0d10;
+            --app-bg-elevated: #111419;
+            --app-panel: #0e1115;
+            --app-surface: #0f1216;
+            --app-surface-raised: #15181e;
+            --app-surface-muted: #1b2028;
+            --app-text: #eef1f6;
+            --app-text-strong: #f7f9fc;
+            --app-text-2: #c4ccd9;
+            --app-text-muted: #7f8999;
+            --app-text-dim: #667080;
+            --app-border: rgba(255, 255, 255, 0.07);
+            --app-border-soft: rgba(255, 255, 255, 0.05);
+            --app-hover: rgba(255, 255, 255, 0.07);
+            --app-hover-strong: rgba(255, 255, 255, 0.12);
+            --app-input-bg: rgba(255, 255, 255, 0.06);
+            --app-chip-bg: rgba(255, 255, 255, 0.055);
+            --app-chip-text: #c4ccd9;
+            --app-accent: #4f8df7;
+            --app-accent-hover: #659dfb;
+            --app-accent-soft: rgba(79, 141, 247, 0.16);
+            --app-accent-text: #c5dcff;
+            --app-accent-text-soft: #9dc0ff;
+            --app-selection-bg: rgba(79, 141, 247, 0.17);
+            --app-tile-bg: #15181e;
+            --app-tile-border: rgba(255, 255, 255, 0.055);
+            --app-tile-selected-bg: #181e29;
+            --app-tile-placeholder: #14171c;
+            --app-tile-placeholder-icon: #566173;
+            --app-tile-selected-border: #5f9cff;
+            --app-tile-caption: #b2bbca;
+            --app-tile-selected-caption: #e2edff;
+            --app-badge-bg: rgba(8, 10, 14, 0.78);
+            --app-badge-text: #d7e3f7;
+            --app-badge-hdr-bg: rgba(78, 52, 120, 0.86);
+            --app-badge-hdr-text: #e5d5ff;
+            --app-badge-error-bg: rgba(110, 34, 44, 0.88);
+            --app-badge-error-text: #ffc9d0;
+            --app-filmstrip-bg: #0d0f13;
+            --app-status-bg: #0b0d10;
+            --app-overlay-bg: rgba(13, 16, 21, 0.8);
+            --app-overlay-strong: rgba(17, 20, 26, 0.9);
+            --app-overlay-text: #dce4f0;
+            --app-nav-bg: rgba(16, 19, 24, 0.55);
+            --app-nav-hover: rgba(36, 43, 55, 0.9);
+            --app-nav-text: rgba(255, 255, 255, 0.78);
+            --app-sheet-bg: #151920;
+            --app-sheet-border: rgba(255, 255, 255, 0.09);
+            --app-pill-bg: rgba(31, 37, 48, 0.9);
+            --app-pill-text: #d9e2ef;
+            --app-pill-accent-bg: rgba(79, 141, 247, 0.24);
+            --app-pill-accent-text: #c7ddff;
+            --app-pill-hdr-bg: rgba(100, 70, 160, 0.55);
+            --app-pill-hdr-text: #eadbff;
+            --app-toast-bg: rgba(27, 33, 44, 0.96);
+            --app-toast-border: rgba(255, 255, 255, 0.1);
+            --app-toast-text: #edf2fa;
+            --app-danger-bg: rgba(239, 91, 108, 0.15);
+            --app-danger-hover: rgba(239, 91, 108, 0.24);
+            --app-danger-text: #ff9aa7;
+            --app-danger-icon-bg: rgba(239, 91, 108, 0.14);
+            --app-danger-icon: #ff8c9b;
+            --app-danger-text-strong: #f6f8fb;
+            --app-placeholder-bg: #12161c;
+        }
+
+        .picasa-app.theme-light {
+            --app-bg: #f1f3f6;
+            --app-bg-elevated: #ffffff;
+            --app-panel: #f7f8fa;
+            --app-surface: #f7f8fa;
+            --app-surface-raised: #ffffff;
+            --app-surface-muted: #e9edf3;
+            --app-text: #1b2230;
+            --app-text-strong: #10151f;
+            --app-text-2: #3e4858;
+            --app-text-muted: #697487;
+            --app-text-dim: #7c8697;
+            --app-border: rgba(15, 23, 42, 0.11);
+            --app-border-soft: rgba(15, 23, 42, 0.07);
+            --app-hover: rgba(15, 23, 42, 0.06);
+            --app-hover-strong: rgba(15, 23, 42, 0.1);
+            --app-input-bg: rgba(15, 23, 42, 0.055);
+            --app-chip-bg: rgba(15, 23, 42, 0.06);
+            --app-chip-text: #3e4858;
+            --app-accent: #2f6fe4;
+            --app-accent-hover: #3f7ef2;
+            --app-accent-soft: rgba(47, 111, 228, 0.12);
+            --app-accent-text: #1f57c3;
+            --app-accent-text-soft: #2f6fe4;
+            --app-selection-bg: rgba(47, 111, 228, 0.12);
+            --app-tile-bg: #ffffff;
+            --app-tile-border: rgba(15, 23, 42, 0.08);
+            --app-tile-selected-bg: #e8f0ff;
+            --app-tile-placeholder: #eef1f6;
+            --app-tile-placeholder-icon: #9aa5b6;
+            --app-tile-selected-border: #2f6fe4;
+            --app-tile-caption: #4d596b;
+            --app-tile-selected-caption: #1f3f7a;
+            --app-badge-bg: rgba(255, 255, 255, 0.9);
+            --app-badge-text: #263247;
+            --app-badge-hdr-bg: rgba(105, 72, 176, 0.9);
+            --app-badge-hdr-text: #ffffff;
+            --app-badge-error-bg: rgba(193, 53, 69, 0.92);
+            --app-badge-error-text: #ffffff;
+            --app-filmstrip-bg: #f4f6f9;
+            --app-status-bg: #eef1f5;
+            --app-overlay-bg: rgba(255, 255, 255, 0.92);
+            --app-overlay-strong: rgba(255, 255, 255, 0.96);
+            --app-overlay-text: #1b2230;
+            --app-nav-bg: rgba(255, 255, 255, 0.76);
+            --app-nav-hover: rgba(255, 255, 255, 0.98);
+            --app-nav-text: #263247;
+            --app-sheet-bg: #ffffff;
+            --app-sheet-border: rgba(15, 23, 42, 0.12);
+            --app-pill-bg: rgba(255, 255, 255, 0.92);
+            --app-pill-text: #263247;
+            --app-pill-accent-bg: rgba(47, 111, 228, 0.12);
+            --app-pill-accent-text: #1f57c3;
+            --app-pill-hdr-bg: rgba(105, 72, 176, 0.14);
+            --app-pill-hdr-text: #5b3aa0;
+            --app-toast-bg: rgba(27, 33, 44, 0.95);
+            --app-toast-border: rgba(255, 255, 255, 0.12);
+            --app-toast-text: #f2f5fa;
+            --app-danger-bg: rgba(220, 56, 72, 0.1);
+            --app-danger-hover: rgba(220, 56, 72, 0.18);
+            --app-danger-text: #b42335;
+            --app-danger-icon-bg: rgba(220, 56, 72, 0.1);
+            --app-danger-icon: #c03544;
+            --app-danger-text-strong: #10151f;
+            --app-placeholder-bg: #e9edf3;
+        }
+
+        .picasa-app {
             width: 100%;
             height: 100%;
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            background-color: #0b0d10;
-            color: #eef1f6;
+            background-color: var(--app-bg);
+            color: var(--app-text);
             padding-top: env(safe-area-inset-top, 0px);
             padding-bottom: env(safe-area-inset-bottom, 0px);
             padding-left: env(safe-area-inset-left, 0px);
@@ -24,9 +158,9 @@ internal static class AppStyles
             align-items: center;
             gap: 10px;
             padding-left: 16px;
-            padding-right: 14px;
-            background-color: #111419;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+            padding-right: 10px;
+            background-color: var(--app-bg-elevated);
+            border-bottom: 1px solid var(--app-border);
         }
 
         .brand {
@@ -59,13 +193,13 @@ internal static class AppStyles
             font-size: 15px;
             font-weight: 700;
             letter-spacing: 0.2px;
-            color: #f7f9fc;
+            color: var(--app-text-strong);
             white-space: nowrap;
         }
 
         .brand-subtitle {
             font-size: 11px;
-            color: #8a93a3;
+            color: var(--app-text-muted);
             white-space: nowrap;
         }
 
@@ -93,24 +227,24 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #aeb7c6;
+            color: var(--app-text-muted);
             cursor: pointer;
             transition: background-color 140ms ease, color 140ms ease;
         }
 
         .icon-btn:hover {
-            background-color: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
         }
 
         .icon-btn.active {
-            background-color: rgba(79, 141, 247, 0.18);
-            color: #9dc0ff;
+            background-color: var(--app-accent-soft);
+            color: var(--app-accent-text-soft);
         }
 
         .icon-btn.favorited {
             color: #ff6b81;
-            background-color: rgba(255, 107, 129, 0.12);
+            background-color: rgba(255, 107, 129, 0.13);
         }
 
         .icon-btn.small {
@@ -145,42 +279,42 @@ internal static class AppStyles
         }
 
         .btn.soft {
-            background-color: rgba(255, 255, 255, 0.07);
-            color: #e8ecf3;
+            background-color: var(--app-chip-bg);
+            color: var(--app-text);
         }
 
         .btn.soft:hover {
-            background-color: rgba(255, 255, 255, 0.13);
-            color: #ffffff;
+            background-color: var(--app-hover-strong);
+            color: var(--app-text-strong);
         }
 
         .btn.ghost {
-            color: #b7c0cf;
+            color: var(--app-text-2);
             background-color: transparent;
         }
 
         .btn.ghost:hover {
-            background-color: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
         }
 
         .btn.accent {
-            background-color: #4f8df7;
+            background-color: var(--app-accent);
             color: #ffffff;
             box-shadow: 0 4px 14px rgba(79, 141, 247, 0.25);
         }
 
         .btn.accent:hover {
-            background-color: #659dfb;
+            background-color: var(--app-accent-hover);
         }
 
         .btn.danger {
-            background-color: rgba(239, 91, 108, 0.15);
-            color: #ff9aa7;
+            background-color: var(--app-danger-bg);
+            color: var(--app-danger-text);
         }
 
         .btn.danger:hover {
-            background-color: rgba(239, 91, 108, 0.24);
+            background-color: var(--app-danger-hover);
         }
 
         .btn.small {
@@ -200,8 +334,8 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 6px;
-            background-color: rgba(255, 255, 255, 0.055);
-            color: #c4ccd9;
+            background-color: var(--app-chip-bg);
+            color: var(--app-chip-text);
             font-size: 12px;
             font-weight: 600;
             cursor: pointer;
@@ -211,8 +345,8 @@ internal static class AppStyles
         }
 
         .chip-btn:hover {
-            background-color: rgba(255, 255, 255, 0.1);
-            color: #ffffff;
+            background-color: var(--app-hover-strong);
+            color: var(--app-text-strong);
         }
 
         .search-box {
@@ -225,9 +359,9 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 8px;
-            background-color: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.06);
-            color: #7f8999;
+            background-color: var(--app-input-bg);
+            border: 1px solid var(--app-border-soft);
+            color: var(--app-text-muted);
         }
 
         .search-input {
@@ -238,12 +372,47 @@ internal static class AppStyles
             border: 0;
             outline: none;
             background-color: transparent;
-            color: #f2f5fa;
+            color: var(--app-text-strong);
             font-size: 13px;
         }
 
         .search-input::placeholder {
-            color: #7f8999;
+            color: var(--app-text-muted);
+        }
+
+        /* ------------------------------------------------ custom title bar controls */
+
+        .window-controls {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex-shrink: 0;
+            align-self: stretch;
+            padding-top: 4px;
+            margin-left: 4px;
+        }
+
+        .caption-btn {
+            width: 40px;
+            height: 32px;
+            border-radius: 7px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--app-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .caption-btn:hover {
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
+        }
+
+        .caption-btn.close:hover {
+            background-color: #d13438;
+            color: #ffffff;
         }
 
         /* ------------------------------------------------ library view */
@@ -253,7 +422,7 @@ internal static class AppStyles
             min-height: 0;
             display: flex;
             position: relative;
-            background-color: #0b0d10;
+            background-color: var(--app-bg);
         }
 
         .sidebar {
@@ -263,8 +432,8 @@ internal static class AppStyles
             flex-direction: column;
             gap: 4px;
             padding: 12px 10px 14px 10px;
-            background-color: #0e1115;
-            border-right: 1px solid rgba(255, 255, 255, 0.065);
+            background-color: var(--app-panel);
+            border-right: 1px solid var(--app-border);
             overflow-y: auto;
         }
 
@@ -277,7 +446,7 @@ internal static class AppStyles
             font-size: 11px;
             font-weight: 700;
             letter-spacing: 1.1px;
-            color: #6f7989;
+            color: var(--app-text-muted);
         }
 
         .side-item {
@@ -288,7 +457,7 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 10px;
-            color: #b3bccb;
+            color: var(--app-text-2);
             font-size: 13px;
             font-weight: 500;
             cursor: pointer;
@@ -297,13 +466,13 @@ internal static class AppStyles
         }
 
         .side-item:hover {
-            background-color: rgba(255, 255, 255, 0.06);
-            color: #ffffff;
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
         }
 
         .side-item.active {
-            background-color: rgba(79, 141, 247, 0.16);
-            color: #c5dcff;
+            background-color: var(--app-accent-soft);
+            color: var(--app-accent-text);
         }
 
         .side-item-label {
@@ -316,7 +485,7 @@ internal static class AppStyles
 
         .side-count {
             font-size: 11px;
-            color: #768191;
+            color: var(--app-text-muted);
             flex-shrink: 0;
         }
 
@@ -324,7 +493,7 @@ internal static class AppStyles
             height: 1px;
             margin-top: 6px;
             margin-bottom: 6px;
-            background-color: rgba(255, 255, 255, 0.06);
+            background-color: var(--app-border-soft);
             flex-shrink: 0;
         }
 
@@ -343,22 +512,22 @@ internal static class AppStyles
             align-items: center;
             justify-content: center;
             gap: 8px;
-            background-color: rgba(79, 141, 247, 0.14);
-            color: #b7d2ff;
+            background-color: var(--app-accent-soft);
+            color: var(--app-accent-text);
             font-size: 13px;
             font-weight: 600;
             cursor: pointer;
         }
 
         .sidebar-open-btn:hover {
-            background-color: rgba(79, 141, 247, 0.22);
+            background-color: var(--app-selection-bg);
         }
 
         .sidebar-hint {
             padding-left: 6px;
             padding-right: 6px;
             font-size: 11px;
-            color: #667080;
+            color: var(--app-text-dim);
         }
 
         .library-main {
@@ -378,14 +547,14 @@ internal static class AppStyles
             gap: 10px;
             padding-left: 20px;
             padding-right: 18px;
-            background-color: #0f1216;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+            background-color: var(--app-surface);
+            border-bottom: 1px solid var(--app-border-soft);
         }
 
         .library-heading {
             font-size: 15px;
             font-weight: 650;
-            color: #f4f7fb;
+            color: var(--app-text-strong);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -394,7 +563,7 @@ internal static class AppStyles
 
         .library-meta {
             font-size: 12px;
-            color: #7f8999;
+            color: var(--app-text-muted);
             white-space: nowrap;
             flex-shrink: 0;
         }
@@ -404,7 +573,7 @@ internal static class AppStyles
             min-height: 0;
             overflow-y: auto;
             overflow-x: hidden;
-            background-color: #0b0d10;
+            background-color: var(--app-bg);
         }
 
         .grid-content {
@@ -419,14 +588,14 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 8px;
-            color: #dde3ed;
+            color: var(--app-text);
             font-size: 13px;
             font-weight: 650;
             white-space: nowrap;
         }
 
         .grid-group-count {
-            color: #747e8e;
+            color: var(--app-text-muted);
             font-size: 11px;
             font-weight: 500;
         }
@@ -445,8 +614,8 @@ internal static class AppStyles
             align-items: center;
             justify-content: center;
             gap: 8px;
-            color: #7f8999;
-            padding: 40px;
+            color: var(--app-text-muted);
+            padding: 80px 40px;
             text-align: center;
         }
 
@@ -461,16 +630,16 @@ internal static class AppStyles
         }
 
         .tile:hover {
-            background-color: rgba(255, 255, 255, 0.055);
+            background-color: var(--app-hover);
         }
 
         .tile.selected {
-            background-color: rgba(79, 141, 247, 0.17);
+            background-color: var(--app-selection-bg);
         }
 
         .tile-frame {
-            background-color: #15181e;
-            border: 1px solid rgba(255, 255, 255, 0.055);
+            background-color: var(--app-tile-bg);
+            border: 1px solid var(--app-tile-border);
             border-radius: 9px;
             overflow: hidden;
             display: flex;
@@ -481,8 +650,8 @@ internal static class AppStyles
         }
 
         .tile.selected .tile-frame {
-            border-color: #5f9cff;
-            background-color: #181e29;
+            border-color: var(--app-tile-selected-border);
+            background-color: var(--app-tile-selected-bg);
         }
 
         .tile-image {
@@ -497,12 +666,12 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #566173;
-            background-color: #14171c;
+            color: var(--app-tile-placeholder-icon);
+            background-color: var(--app-tile-placeholder);
         }
 
         .tile-placeholder.error {
-            color: #d7737f;
+            color: var(--app-danger-icon);
         }
 
         .tile-badge {
@@ -513,8 +682,8 @@ internal static class AppStyles
             padding-left: 7px;
             padding-right: 7px;
             border-radius: 6px;
-            background-color: rgba(8, 10, 14, 0.78);
-            color: #d7e3f7;
+            background-color: var(--app-badge-bg);
+            color: var(--app-badge-text);
             font-size: 10px;
             font-weight: 650;
             display: flex;
@@ -523,13 +692,13 @@ internal static class AppStyles
         }
 
         .tile-badge.hdr {
-            background-color: rgba(78, 52, 120, 0.86);
-            color: #e5d5ff;
+            background-color: var(--app-badge-hdr-bg);
+            color: var(--app-badge-hdr-text);
         }
 
         .tile-badge.error {
-            background-color: rgba(110, 34, 44, 0.88);
-            color: #ffc9d0;
+            background-color: var(--app-badge-error-bg);
+            color: var(--app-badge-error-text);
         }
 
         .tile-caption {
@@ -538,7 +707,7 @@ internal static class AppStyles
             padding-left: 3px;
             padding-right: 3px;
             font-size: 12px;
-            color: #b2bbca;
+            color: var(--app-tile-caption);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -546,7 +715,7 @@ internal static class AppStyles
         }
 
         .tile.selected .tile-caption {
-            color: #e2edff;
+            color: var(--app-tile-selected-caption);
         }
 
         .selection-bar {
@@ -557,15 +726,15 @@ internal static class AppStyles
             gap: 10px;
             padding-left: 20px;
             padding-right: 16px;
-            background-color: #12161c;
-            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            background-color: var(--app-placeholder-bg);
+            border-top: 1px solid var(--app-border);
         }
 
         .selection-name {
             flex: 1;
             min-width: 0;
             font-size: 13px;
-            color: #dde4ef;
+            color: var(--app-text);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -581,15 +750,15 @@ internal static class AppStyles
             gap: 12px;
             padding: 32px;
             text-align: center;
-            background-color: #0b0d10;
+            background-color: var(--app-bg);
         }
 
         .empty-mark {
             width: 72px;
             height: 72px;
             border-radius: 22px;
-            background-color: rgba(79, 141, 247, 0.13);
-            color: #86b1ff;
+            background-color: var(--app-accent-soft);
+            color: var(--app-accent-text-soft);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -599,12 +768,12 @@ internal static class AppStyles
         .empty-title {
             font-size: 21px;
             font-weight: 700;
-            color: #f5f8fc;
+            color: var(--app-text-strong);
         }
 
         .empty-desc {
             font-size: 13px;
-            color: #8d97a7;
+            color: var(--app-text-muted);
             max-width: 420px;
             line-height: 1.5;
         }
@@ -621,7 +790,7 @@ internal static class AppStyles
         .empty-hint {
             margin-top: 10px;
             font-size: 12px;
-            color: #667080;
+            color: var(--app-text-dim);
             max-width: 460px;
             line-height: 1.5;
         }
@@ -639,7 +808,7 @@ internal static class AppStyles
         .file-title {
             font-size: 14px;
             font-weight: 650;
-            color: #f5f8fc;
+            color: var(--app-text-strong);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -647,7 +816,7 @@ internal static class AppStyles
 
         .file-sub {
             font-size: 11px;
-            color: #8791a1;
+            color: var(--app-text-muted);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -661,7 +830,7 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 5px;
-            color: #d7deea;
+            color: var(--app-text-2);
             font-size: 13px;
             font-weight: 600;
             cursor: pointer;
@@ -670,8 +839,8 @@ internal static class AppStyles
         }
 
         .back-btn:hover {
-            background-color: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
         }
 
         .zoom-chip {
@@ -683,16 +852,16 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #dce4f0;
+            color: var(--app-text);
             font-size: 12px;
             font-weight: 650;
             white-space: nowrap;
             cursor: pointer;
-            background-color: rgba(255, 255, 255, 0.05);
+            background-color: var(--app-chip-bg);
         }
 
         .zoom-chip:hover {
-            background-color: rgba(255, 255, 255, 0.1);
+            background-color: var(--app-hover-strong);
         }
 
         .viewer-body {
@@ -700,7 +869,7 @@ internal static class AppStyles
             min-height: 0;
             display: flex;
             flex-direction: column;
-            background-color: #0b0d10;
+            background-color: var(--app-bg);
         }
 
         .viewer-main {
@@ -716,7 +885,7 @@ internal static class AppStyles
             min-width: 0;
             min-height: 0;
             position: relative;
-            background-color: #0e1013;
+            background-color: var(--app-bg);
             overflow: hidden;
         }
 
@@ -737,15 +906,15 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            color: rgba(255, 255, 255, 0.78);
-            background-color: rgba(16, 19, 24, 0.55);
+            color: var(--app-nav-text);
+            background-color: var(--app-nav-bg);
             cursor: pointer;
             transition: background-color 140ms ease, color 140ms ease;
         }
 
         .stage-nav:hover {
-            background-color: rgba(36, 43, 55, 0.9);
-            color: #ffffff;
+            background-color: var(--app-nav-hover);
+            color: var(--app-text-strong);
         }
 
         .stage-nav.left {
@@ -759,7 +928,7 @@ internal static class AppStyles
         .stage-loading {
             position: absolute;
             left: 50%;
-            bottom: 18px;
+            bottom: 20px;
             transform: translateX(-50%);
             height: 34px;
             padding-left: 12px;
@@ -768,9 +937,9 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 8px;
-            background-color: rgba(17, 20, 26, 0.9);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            color: #dce4f0;
+            background-color: var(--app-overlay-strong);
+            border: 1px solid var(--app-sheet-border);
+            color: var(--app-overlay-text);
             font-size: 12px;
             font-weight: 550;
             white-space: nowrap;
@@ -791,17 +960,17 @@ internal static class AppStyles
             align-items: center;
             gap: 8px;
             text-align: center;
-            background-color: #151920;
-            border: 1px solid rgba(255, 255, 255, 0.09);
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+            background-color: var(--app-sheet-bg);
+            border: 1px solid var(--app-sheet-border);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
         }
 
         .stage-error-icon {
             width: 46px;
             height: 46px;
             border-radius: 14px;
-            background-color: rgba(239, 91, 108, 0.14);
-            color: #ff8c9b;
+            background-color: var(--app-danger-icon-bg);
+            color: var(--app-danger-icon);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -811,12 +980,12 @@ internal static class AppStyles
         .stage-error-title {
             font-size: 15px;
             font-weight: 700;
-            color: #f6f8fb;
+            color: var(--app-danger-text-strong);
         }
 
         .stage-error-msg {
             font-size: 12px;
-            color: #98a2b2;
+            color: var(--app-text-muted);
             line-height: 1.5;
             word-break: break-word;
         }
@@ -834,8 +1003,8 @@ internal static class AppStyles
             max-width: 58%;
             padding: 6px 10px;
             border-radius: 8px;
-            background-color: rgba(13, 16, 21, 0.82);
-            color: #b4bfce;
+            background-color: var(--app-overlay-bg);
+            color: var(--app-overlay-text);
             font-size: 11px;
             white-space: nowrap;
             overflow: hidden;
@@ -858,8 +1027,8 @@ internal static class AppStyles
             padding-left: 9px;
             padding-right: 9px;
             border-radius: 8px;
-            background-color: rgba(31, 37, 48, 0.9);
-            color: #d9e2ef;
+            background-color: var(--app-pill-bg);
+            color: var(--app-pill-text);
             font-size: 11px;
             font-weight: 600;
             display: flex;
@@ -869,13 +1038,13 @@ internal static class AppStyles
         }
 
         .stage-pill.accent {
-            background-color: rgba(79, 141, 247, 0.24);
-            color: #c7ddff;
+            background-color: var(--app-pill-accent-bg);
+            color: var(--app-pill-accent-text);
         }
 
         .stage-pill.hdr {
-            background-color: rgba(100, 70, 160, 0.55);
-            color: #eadbff;
+            background-color: var(--app-pill-hdr-bg);
+            color: var(--app-pill-hdr-text);
         }
 
         .frame-pager {
@@ -890,13 +1059,13 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             gap: 4px;
-            background-color: rgba(15, 18, 23, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            color: #dce4f0;
+            background-color: var(--app-overlay-strong);
+            border: 1px solid var(--app-sheet-border);
+            color: var(--app-overlay-text);
             font-size: 12px;
             font-weight: 600;
             white-space: nowrap;
-            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
         }
 
         .pager-btn {
@@ -906,13 +1075,13 @@ internal static class AppStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #cbd5e3;
+            color: var(--app-overlay-text);
             cursor: pointer;
         }
 
         .pager-btn:hover {
-            background-color: rgba(255, 255, 255, 0.1);
-            color: #ffffff;
+            background-color: var(--app-hover);
+            color: var(--app-text-strong);
         }
 
         .pager-btn.disabled {
@@ -929,8 +1098,8 @@ internal static class AppStyles
             flex-shrink: 0;
             display: flex;
             flex-direction: column;
-            background-color: #101318;
-            border-left: 1px solid rgba(255, 255, 255, 0.07);
+            background-color: var(--app-panel);
+            border-left: 1px solid var(--app-border);
             overflow: hidden;
             z-index: 20;
         }
@@ -943,14 +1112,14 @@ internal static class AppStyles
             padding-left: 16px;
             padding-right: 8px;
             gap: 8px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            border-bottom: 1px solid var(--app-border-soft);
         }
 
         .info-title {
             flex: 1;
             font-size: 13px;
             font-weight: 700;
-            color: #f2f5fa;
+            color: var(--app-text-strong);
         }
 
         .info-scroll {
@@ -968,14 +1137,14 @@ internal static class AppStyles
             flex-direction: column;
             gap: 8px;
             padding-bottom: 12px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+            border-bottom: 1px solid var(--app-border-soft);
         }
 
         .info-section-title {
             font-size: 11px;
             font-weight: 700;
             letter-spacing: 0.8px;
-            color: #738092;
+            color: var(--app-text-muted);
         }
 
         .info-row {
@@ -989,13 +1158,13 @@ internal static class AppStyles
         .info-label {
             width: 76px;
             flex-shrink: 0;
-            color: #7d8899;
+            color: var(--app-text-muted);
         }
 
         .info-value {
             flex: 1;
             min-width: 0;
-            color: #dde4ef;
+            color: var(--app-text);
             word-break: break-word;
         }
 
@@ -1009,21 +1178,21 @@ internal static class AppStyles
 
         .info-empty {
             font-size: 12px;
-            color: #7f8999;
+            color: var(--app-text-muted);
             padding-top: 8px;
         }
 
         .info-hint {
             font-size: 11px;
-            color: #6f7a8b;
+            color: var(--app-text-muted);
             line-height: 1.5;
         }
 
         .filmstrip {
             height: 126px;
             flex-shrink: 0;
-            background-color: #0d0f13;
-            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            background-color: var(--app-filmstrip-bg);
+            border-top: 1px solid var(--app-border);
             position: relative;
         }
 
@@ -1042,16 +1211,16 @@ internal static class AppStyles
             gap: 10px;
             padding-left: 14px;
             padding-right: 14px;
-            background-color: #0b0d10;
-            border-top: 1px solid rgba(255, 255, 255, 0.045);
+            background-color: var(--app-status-bg);
+            border-top: 1px solid var(--app-border-soft);
             font-size: 11px;
-            color: #7e8898;
+            color: var(--app-text-muted);
             white-space: nowrap;
             overflow: hidden;
         }
 
         .status-file {
-            color: #c9d2df;
+            color: var(--app-text);
             font-weight: 600;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1068,7 +1237,7 @@ internal static class AppStyles
         }
 
         .status-accent {
-            color: #9fc0ff;
+            color: var(--app-accent-text-soft);
             flex-shrink: 0;
         }
 
@@ -1087,12 +1256,12 @@ internal static class AppStyles
             max-width: 80%;
             padding: 10px 16px;
             border-radius: 12px;
-            background-color: rgba(27, 33, 44, 0.96);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            color: #edf2fa;
+            background-color: var(--app-toast-bg);
+            border: 1px solid var(--app-toast-border);
+            color: var(--app-toast-text);
             font-size: 12px;
             font-weight: 550;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1116,7 +1285,7 @@ internal static class AppStyles
                 bottom: 0;
                 width: 320px;
                 max-width: 86%;
-                box-shadow: -18px 0 40px rgba(0, 0, 0, 0.45);
+                box-shadow: -18px 0 40px rgba(0, 0, 0, 0.3);
             }
 
             .filmstrip {
@@ -1138,6 +1307,10 @@ internal static class AppStyles
             }
 
             .desktop-only {
+                display: none;
+            }
+
+            .window-controls {
                 display: none;
             }
 
@@ -1167,7 +1340,7 @@ internal static class AppStyles
                 z-index: 40;
                 transform: translateX(-106%);
                 transition: transform 200ms ease;
-                box-shadow: 18px 0 40px rgba(0, 0, 0, 0.45);
+                box-shadow: 18px 0 40px rgba(0, 0, 0, 0.3);
             }
 
             .sidebar.open {
@@ -1181,7 +1354,7 @@ internal static class AppStyles
                 right: 0;
                 top: 0;
                 bottom: 0;
-                background-color: rgba(0, 0, 0, 0.52);
+                background-color: rgba(0, 0, 0, 0.42);
                 z-index: 35;
             }
 
@@ -1224,7 +1397,6 @@ internal static class AppStyles
                 height: 58px;
                 margin-top: -29px;
                 border-radius: 10px;
-                background-color: rgba(16, 19, 24, 0.42);
             }
 
             .stage-nav.left {
@@ -1244,6 +1416,10 @@ internal static class AppStyles
                 padding-left: 10px;
                 padding-right: 10px;
                 gap: 8px;
+            }
+
+            .hide-mobile {
+                display: none;
             }
 
             .empty-title {
@@ -1266,6 +1442,19 @@ internal static class AppStyles
 
             .file-sub {
                 display: none;
+            }
+
+            .topbar {
+                gap: 3px;
+            }
+
+            .topbar .icon-btn {
+                width: 32px;
+                height: 32px;
+            }
+
+            .topbar-group {
+                gap: 2px;
             }
 
             .zoom-chip {

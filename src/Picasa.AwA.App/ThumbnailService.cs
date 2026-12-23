@@ -5,13 +5,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AwAUI;
 using AwAUI.Graphics;
 using Picasa.AwA.Core;
 using Picasa.AwA.Imaging;
 
 namespace Picasa.AwA.App;
 
-/// <summary>Memory LRU + optional disk cache + background decoding for grid/filmstrip thumbnails.</summary>
+/// <summary>Memory LRU + optional disk cache + bounded background decoding for grid/filmstrip thumbnails.</summary>
 public sealed class ThumbnailService
 {
     private sealed class CacheEntry(string key, Bitmap bitmap)
@@ -21,16 +22,20 @@ public sealed class ThumbnailService
     }
 
     private readonly ImageCodecService _codec;
+    private readonly SemaphoreSlim _decodeGate;
     private string? _cacheDirectory;
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _memory = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _lru = new();
     private readonly int _maxEntries;
 
-    public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 420)
+    public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 220)
     {
         _codec = codec;
         _maxEntries = Math.Max(32, maxEntries);
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        int decodeConcurrency = mobile ? 1 : 2;
+        _decodeGate = new SemaphoreSlim(decodeConcurrency, decodeConcurrency);
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory) ? null : cacheDirectory;
         if (_cacheDirectory is not null)
         {
@@ -56,7 +61,7 @@ public sealed class ThumbnailService
     }
 
     public static string KeyOf(MediaItem item, int edge) =>
-        edge.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.Id + "|" + item.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.ModifiedUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        edge.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.Id + "|" + item.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.ModifiedUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|v2";
 
     public Bitmap? TryGetCached(MediaItem item, int edge)
     {
@@ -101,11 +106,22 @@ public sealed class ThumbnailService
             if (TryReadDisk(cachePath, out var diskBitmap)) return diskBitmap;
         }
 
-        var data = await _codec.DecodeThumbnailAsync(item, edge, ct).ConfigureAwait(false);
-        var bmp = BitmapUtil.FromBgra(data.Pixels, data.Width, data.Height, data.Stride);
-        if (cachePath is not null)
+        // Bound concurrent heavy decodes: large formats without native scaling can transiently hold a full frame.
+        Bitmap? bmp = null;
+        await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            try { WriteDisk(cachePath, data); } catch { /* cache is best-effort */ }
+            ct.ThrowIfCancellationRequested();
+            (bmp, _) = await _codec.DecodeThumbnailToBitmapAsync(item, edge, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _decodeGate.Release();
+        }
+
+        if (bmp is not null && cachePath is not null)
+        {
+            try { WriteDisk(cachePath, bmp); } catch { /* cache is best-effort */ }
         }
         return bmp;
     }
@@ -117,16 +133,26 @@ public sealed class ThumbnailService
         {
             if (!File.Exists(path)) return false;
             var bytes = File.ReadAllBytes(path);
-            if (bytes.Length < 16 || bytes[0] != (byte)'P' || bytes[1] != (byte)'T' || bytes[2] != (byte)'H' || bytes[3] != (byte)'1') return false;
+            if (bytes.Length < 12 || bytes[0] != (byte)'P' || bytes[1] != (byte)'T' || bytes[2] != (byte)'H' || bytes[3] != (byte)'1') return false;
             int w = BitConverter.ToInt32(bytes, 4);
             int h = BitConverter.ToInt32(bytes, 8);
             if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return false;
             long expected = (long)w * h * 4;
             if (bytes.Length - 12 != expected) return false;
-            var pixels = new byte[expected];
-            Buffer.BlockCopy(bytes, 12, pixels, 0, (int)expected);
-            bitmap = BitmapUtil.FromBgra(pixels, w, h, w * 4);
-            return true;
+            var bmp = new Bitmap(new PixelSize(w, h), AwAUI.Graphics.PixelFormat.Bgra8888);
+            try
+            {
+                for (int y = 0; y < h; y++)
+                    bytes.AsSpan(12 + y * w * 4, w * 4).CopyTo(bmp.GetRow(y));
+                bmp.Invalidate();
+                bitmap = bmp;
+                return true;
+            }
+            catch
+            {
+                bmp.Dispose();
+                return false;
+            }
         }
         catch
         {
@@ -134,7 +160,7 @@ public sealed class ThumbnailService
         }
     }
 
-    private static void WriteDisk(string path, ThumbnailData data)
+    private static void WriteDisk(string path, Bitmap bmp)
     {
         var dir = Path.GetDirectoryName(path);
         if (dir is not null) Directory.CreateDirectory(dir);
@@ -143,22 +169,9 @@ public sealed class ThumbnailService
         using (var bw = new BinaryWriter(fs))
         {
             bw.Write((byte)'P'); bw.Write((byte)'T'); bw.Write((byte)'H'); bw.Write((byte)'1');
-            bw.Write(data.Width);
-            bw.Write(data.Height);
-            int len = data.Width * data.Height * 4;
-            if (data.Stride == data.Width * 4)
-            {
-                bw.Write(data.Pixels, 0, Math.Min(len, data.Pixels.Length));
-            }
-            else
-            {
-                var row = new byte[data.Width * 4];
-                for (int y = 0; y < data.Height; y++)
-                {
-                    Buffer.BlockCopy(data.Pixels, y * data.Stride, row, 0, row.Length);
-                    bw.Write(row, 0, row.Length);
-                }
-            }
+            bw.Write(bmp.Width);
+            bw.Write(bmp.Height);
+            for (int y = 0; y < bmp.Height; y++) bw.Write(bmp.GetRow(y));
         }
         if (File.Exists(path)) File.Delete(path);
         File.Move(tmp, path);
@@ -175,7 +188,8 @@ public sealed class ThumbnailService
             {
                 _lru.RemoveLast();
                 _memory.Remove(last.Value.Key);
-                // Do not dispose: UI elements may still hold this bitmap until their next rebuild.
+                // Do not dispose: visible cells may still hold this bitmap until their next rebuild.
+                // Once unreferenced, Bitmap's finalizer releases the unmanaged pixels.
             }
         }
     }

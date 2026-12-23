@@ -19,6 +19,11 @@ public sealed class StageController
     private int _imageWidth;
     private int _imageHeight;
     private bool _isPlaceholder;
+    private bool _ownsBitmap;
+    private bool _canUpgradeDetail;
+    private bool _detailRequested;
+    private double _decodedFraction = 1.0;
+    private bool _lightStage;
     private ViewportTransform _transform = new(1, 0, 0);
     private bool _fitMode = true;
     private bool _needsFit = true;
@@ -35,11 +40,16 @@ public sealed class StageController
 
     public event Action<double, bool>? ZoomChanged;
 
+    /// <summary>Raised when the current preview bitmap is upscaled beyond its native resolution and a higher tier is available.</summary>
+    public event Action? DetailRequested;
+
     public bool HasImage => _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
     public bool IsPlaceholder => _isPlaceholder;
     public bool IsFitMode => _fitMode;
     public double ZoomPercent => ViewportMath.ZoomPercent(_transform.Scale, _dpr);
     public Bitmap? Bitmap => _bitmap;
+    public int ImageWidth => _imageWidth;
+    public int ImageHeight => _imageHeight;
     public double ViewportWidth => _viewportWidth;
     public double ViewportHeight => _viewportHeight;
     public double Scale => _transform.Scale;
@@ -56,29 +66,82 @@ public sealed class StageController
     public void Detach()
     {
         _drag.End();
+        var old = _ownsBitmap ? _bitmap : null;
+        _bitmap = null;
+        _imageWidth = 0;
+        _imageHeight = 0;
+        _ownsBitmap = false;
+        _isPlaceholder = false;
+        _canUpgradeDetail = false;
+        Retire(old);
         _surface = null;
         _root = null;
     }
 
+    public void SetStageTheme(bool light)
+    {
+        if (_lightStage == light) return;
+        _lightStage = light;
+        Invalidate();
+    }
+
+    /// <summary>Disposes a superseded owned bitmap after the next frame has replaced the display list that referenced it.</summary>
+    private void Retire(Bitmap? old)
+    {
+        if (old is null) return;
+        if (_root?.Clock is { } clock)
+        {
+            clock.Schedule(TimeSpan.FromMilliseconds(80), () =>
+            {
+                try { old.Dispose(); } catch { }
+            });
+        }
+        else
+        {
+            try { old.Dispose(); } catch { }
+        }
+    }
+
     public void SetEmpty(Bitmap? placeholder = null)
     {
+        if (_ownsBitmap && !ReferenceEquals(_bitmap, placeholder)) Retire(_bitmap);
         _bitmap = placeholder;
         _imageWidth = placeholder?.Width ?? 0;
         _imageHeight = placeholder?.Height ?? 0;
+        _ownsBitmap = false;
         _isPlaceholder = placeholder is not null;
+        _canUpgradeDetail = false;
+        _detailRequested = false;
+        _decodedFraction = 1.0;
         _fitMode = true;
         _needsFit = true;
         _drag.End();
         Invalidate();
     }
 
-    /// <summary>Replace the displayed bitmap. Owned decoded bitmaps are never disposed here; the GC finalizer frees unreferenced ones.</summary>
-    public void SetImage(Bitmap bitmap, int width, int height, bool placeholder, bool preserveView = false)
+    /// <summary>
+    /// Replace the displayed bitmap. Owned decoded bitmaps are retired safely after the next frame;
+    /// shared thumbnail placeholders are never disposed here.
+    /// </summary>
+    public void SetImage(
+        Bitmap bitmap,
+        int width,
+        int height,
+        bool placeholder,
+        bool preserveView = false,
+        bool ownsBitmap = false,
+        bool canUpgradeDetail = false,
+        double decodedFraction = 1.0)
     {
+        if (_ownsBitmap && !ReferenceEquals(_bitmap, bitmap)) Retire(_bitmap);
         _bitmap = bitmap;
         _imageWidth = width;
         _imageHeight = height;
+        _ownsBitmap = ownsBitmap;
         _isPlaceholder = placeholder;
+        _canUpgradeDetail = canUpgradeDetail;
+        _decodedFraction = decodedFraction > 0 ? decodedFraction : 1.0;
+        if (!preserveView) _detailRequested = false;
         _drag.End();
         if (!preserveView)
         {
@@ -93,16 +156,22 @@ public sealed class StageController
             _needsFit = false;
         }
         Invalidate();
-        NotifyZoom(force: true);
+        if (!preserveView) NotifyZoom(force: true);
+        else RequestDetailIfNeeded();
     }
 
     /// <summary>Swap the bitmap for an animation frame while keeping the current transform.</summary>
-    public void SetAnimationFrame(Bitmap bitmap, int width, int height)
+    public void SetAnimationFrame(Bitmap bitmap, int width, int height, bool ownsBitmap = true)
     {
+        if (_ownsBitmap && !ReferenceEquals(_bitmap, bitmap)) Retire(_bitmap);
         _bitmap = bitmap;
         _imageWidth = width;
         _imageHeight = height;
+        _ownsBitmap = ownsBitmap;
         _isPlaceholder = false;
+        _canUpgradeDetail = false;
+        _detailRequested = true;
+        _decodedFraction = 1.0;
         Invalidate();
     }
 
@@ -215,7 +284,7 @@ public sealed class StageController
     {
         var dc = ctx.DrawingContext;
         var box = ctx.ContentBox;
-        dc.FillRect(box, Color.FromRgb(14, 16, 19));
+        dc.FillRect(box, _lightStage ? Color.FromRgb(232, 235, 240) : Color.FromRgb(14, 16, 19));
         if (_bitmap is null || _imageWidth <= 0 || _imageHeight <= 0) return;
 
         double vw = box.Width, vh = box.Height;
@@ -249,8 +318,7 @@ public sealed class StageController
         double h = _imageHeight * _transform.Scale;
         if (w < 0.5 || h < 0.5) return;
         var dest = new Rect((float)x, (float)y, (float)w, (float)h);
-        // Slight shadow separates the picture from the dark stage, mirroring Picasa's centered-photo feel.
-        dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 2), Color.FromRgba(0, 0, 0, 70));
+        dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 2), Color.FromRgba(0, 0, 0, _lightStage ? (byte)26 : (byte)70));
         dc.DrawImage(_bitmap, dest, ImageSampling.Linear);
     }
 
@@ -274,11 +342,26 @@ public sealed class StageController
     {
         if (!HasImage) return;
         var percent = ZoomPercent;
-        int rounded = (int)Math.Round(percent * 10); // 0.1% resolution
-        if (!force && rounded == _lastZoomPercent && _fitMode == _lastFitMode) return;
-        _lastZoomPercent = rounded;
-        _lastFitMode = _fitMode;
-        ZoomChanged?.Invoke(percent, _fitMode);
+        int rounded = (int)Math.Round(percent * 10);
+        if (force || rounded != _lastZoomPercent || _fitMode != _lastFitMode)
+        {
+            _lastZoomPercent = rounded;
+            _lastFitMode = _fitMode;
+            ZoomChanged?.Invoke(percent, _fitMode);
+        }
+        RequestDetailIfNeeded();
+    }
+
+    private void RequestDetailIfNeeded()
+    {
+        if (!_canUpgradeDetail || _detailRequested || !HasImage || !_hasViewport || _decodedFraction <= 0) return;
+        // Physical magnification of the decoded bitmap: > 1.15 means it is visibly upscaled on screen.
+        double ratio = (_transform.Scale * _dpr) / _decodedFraction;
+        if (ratio > 1.15)
+        {
+            _detailRequested = true;
+            DetailRequested?.Invoke();
+        }
     }
 
     private void ScheduleZoomNotification()

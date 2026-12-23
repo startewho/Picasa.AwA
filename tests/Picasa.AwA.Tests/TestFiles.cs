@@ -19,6 +19,16 @@ internal static class TestFiles
         return dir;
     }
 
+    public static string LargeImageDirectory { get; } = CreateLargeImageDirectory(4000, 3000);
+
+    public static string CreateLargeImageDirectory(int width = 3000, int height = 2000)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "large-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        WriteJpeg(Path.Combine(dir, "large-photo.jpg"), width, height, (x, y, w, h) => ((byte)(40 + 150 * x / w), (byte)(70 + 120 * y / h), (byte)(120 + 80 * (x + y) / (w + h))));
+        return dir;
+    }
+
     private static string CreateSampleDirectory()
     {
         var dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", Guid.NewGuid().ToString("N"));
