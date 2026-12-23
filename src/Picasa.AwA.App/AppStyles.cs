@@ -507,10 +507,12 @@ internal static class AppStyles
 
         .sidebar-open-btn {
             height: 38px;
+            padding-left: 12px;
+            padding-right: 12px;
             border-radius: 10px;
             display: flex;
             align-items: center;
-            justify-content: center;
+            justify-content: flex-start;
             gap: 8px;
             background-color: var(--app-accent-soft);
             color: var(--app-accent-text);
@@ -521,6 +523,16 @@ internal static class AppStyles
 
         .sidebar-open-btn:hover {
             background-color: var(--app-selection-bg);
+        }
+
+        .sidebar-file-btn {
+            width: 100%;
+            justify-content: flex-start;
+            padding-left: 12px;
+            padding-right: 12px;
+            gap: 8px;
+            height: 36px;
+            font-size: 13px;
         }
 
         .sidebar-hint {

@@ -41,5 +41,6 @@ public sealed class PicasaApplication : Application
         options.Decorations = WindowDecorations.ExtendClientArea;
         options.CornerPreference = WindowCornerPreference.Round;
         options.Theme = WindowTheme.Dark;
+        options.Icon = AppIcon.CreateBitmap(256);
     }
 }

@@ -27,6 +27,13 @@ public static class Program
             Console.WriteLine("Generated sample images in " + gen);
             return 0;
         }
+        string? genIcons = Option(args, "--gen-icons");
+        if (genIcons is not null)
+        {
+            IconFiles.Generate(genIcons);
+            Console.WriteLine("Generated app icons in " + genIcons);
+            return 0;
+        }
         string? genBig = Option(args, "--gen-big");
         if (genBig is not null)
         {

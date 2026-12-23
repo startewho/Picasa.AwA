@@ -62,7 +62,7 @@ internal sealed class LibraryTopBar : Component
                     Class = "desktop-only",
                     Children =
                     [
-                        Ui.TextButton(mobile ? "选择图片" : "打开文件夹", mobile ? ArcIcons.FilePlus : ArcIcons.FolderOpen, e =>
+                        Ui.TextButton(mobile ? "选择图片" : "打开文件夹", mobile ? ArcIcons.FileImage : ArcIcons.FolderOpen, e =>
                         {
                             if (mobile) _ = store.OpenFilesPickerAsync(platform);
                             else _ = store.OpenFolderPickerAsync(platform);
@@ -77,7 +77,7 @@ internal sealed class LibraryTopBar : Component
                     Class = "topbar-group desktop-only",
                     Children =
                     [
-                        Ui.IconButton(ArcIcons.FilePlus, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
+                        Ui.IconButton(ArcIcons.FileImage, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
                     ],
                 },
                 new WindowControls(),

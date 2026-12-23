@@ -43,13 +43,13 @@ internal sealed class EmptyLibraryState : Component
         var actions = new NodeList();
         if (mobile)
         {
-            actions.Add(Ui.TextButton("选择图片", ArcIcons.FilePlus, e => { _ = store.OpenFilesPickerAsync(platform); }, "accent", tooltip: "从系统文件选择器中选择图片"));
+            actions.Add(Ui.TextButton("选择图片", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "accent", tooltip: "从系统文件选择器中选择图片"));
             actions.Add(Ui.TextButton("打开文件夹", ArcIcons.FolderOpen, e => { _ = store.OpenFolderPickerAsync(platform); }, "soft"));
         }
         else
         {
             actions.Add(Ui.TextButton("打开文件夹", ArcIcons.FolderOpen, e => { _ = store.OpenFolderPickerAsync(platform); }, "accent"));
-            actions.Add(Ui.TextButton("选择图片文件", ArcIcons.FilePlus, e => { _ = store.OpenFilesPickerAsync(platform); }, "soft"));
+            actions.Add(Ui.TextButton("选择图片文件", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "soft"));
         }
 
         var children = new NodeList

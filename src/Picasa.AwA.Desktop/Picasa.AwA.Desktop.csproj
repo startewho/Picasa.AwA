@@ -5,6 +5,7 @@
     <RootNamespace>Picasa.AwA.Desktop</RootNamespace>
     <AssemblyName>Picasa.AwA</AssemblyName>
     <ApplicationTitle>Picasa.AwA</ApplicationTitle>
+    <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

@@ -6,6 +6,7 @@
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <ApplicationId>com.picasaawa.viewer</ApplicationId>
     <ApplicationTitle>Picasa.AwA</ApplicationTitle>
+    <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <RootNamespace>Picasa.AwA.Android</RootNamespace>

@@ -62,7 +62,7 @@ internal sealed class LibrarySidebar : Component
                         new Text("打开文件夹"),
                     ],
                 },
-                Ui.TextButton("选择图片文件", ArcIcons.FilePlus, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small"),
+                Ui.TextButton("选择图片文件", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small", extraClass: "sidebar-file-btn"),
                 new Text("图片留在本机；缩略图缓存只保存在应用缓存目录。") { Class = "sidebar-hint" },
             ],
         });
