@@ -23,7 +23,8 @@ public sealed class PicasaShell : Component
             ArcTheme.Attach(root);
             SchedulePostDrain();
         }
-        try { _store.ConfigureStorage(Platform.Paths); } catch { }
+        try { _store.ConfigureStorage(Platform.Paths); }
+        catch { _store.ApplyTheme(PicasaApplication.ForceLightTheme ?? false); }
         if (!_started)
         {
             _started = true;

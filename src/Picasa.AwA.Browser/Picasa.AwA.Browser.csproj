@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Picasa.AwA.Browser</RootNamespace>
+    <AssemblyName>Picasa.AwA.Browser</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AwAUIUseMarkup>false</AwAUIUseMarkup>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Picasa.AwA.App/Picasa.AwA.App.csproj" />
+    <PackageReference Include="AwAUI.Browser.App" Version="$(AwAuiVersion)" />
+    <PackageReference Include="AwAUI.DevTools" Version="$(AwAuiVersion)" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+</Project>

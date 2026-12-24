@@ -1,8 +1,9 @@
 # Picasa.AwA
 
-一个 **AwAUI 纯 C# 代码优先**（`AwAUIUseMarkup=false`，重写 `Component.Build()`，无 `.awaui` / XAML / HTML）的本地看图软件。交互与视觉参考 Google Picasa：**图库缩略图网格 + 查看器深色/浅色舞台 + 底部缩略图预览带（filmstrip）+ 可折叠信息面板**，使用 AwA.Arc 主题、图标、Tooltip、Badge 与样式。
+一个 **AwAUI 纯 C# 代码优先**（`AwAUIUseMarkup=false`，重写 `Component.Build()`，产品 UI 不使用 `.awaui` / XAML / HTML；Browser 头仅保留最小 WebAssembly 启动壳 `wwwroot/index.html`）的看图软件。交互与视觉参考 Google Picasa：**图库缩略图网格 + 查看器深色/浅色舞台 + 底部缩略图预览带（filmstrip）+ 可折叠信息面板**，使用 AwA.Arc 主题、图标、Tooltip、Badge 与样式。
 
-- **NativeAOT 全覆盖**：Windows 桌面（`net11.0`，**x64 与 ARM64**）与 Android（`net11.0-android`）均使用 CoreCLR NativeAOT；Windows 原生 exe 约 20 MB；Android 按 ABI 分开打包为 `android-arm64`（仅 `arm64-v8a`，约 8.8 MB）与 `android-x64`（仅 `x86_64`，约 9.3 MB），APK 内只含对应的原生 `libPicasa.AwA.Android.so`。
+- **在线体验（浏览器 WebAssembly）**：<https://startewho.github.io/Picasa.AwA/>（GitHub Pages 项目主页）。新增 `src/Picasa.AwA.Browser`（`net10.0-browser` + `AwAUI.Browser.App`），与桌面/Android 共用同一套 `Picasa.AwA.App` UI 与解码器；图片完全在浏览器本地解码，不会上传到服务器。
+- **NativeAOT 全覆盖（桌面与 Android）**：Windows 桌面（`net11.0`，**x64 与 ARM64**）与 Android（`net11.0-android`）均使用 CoreCLR NativeAOT；Windows 原生 exe 约 20 MB；Android 按 ABI 分开打包为 `android-arm64`（仅 `arm64-v8a`，约 8.8 MB）与 `android-x64`（仅 `x86_64`，约 9.3 MB），APK 内只含对应的原生 `libPicasa.AwA.Android.so`。
 - **自定义标题栏**：桌面去掉系统标题栏，使用顶部工具栏作为 caption 区域，内置最小化/最大化(还原)/关闭按钮；通过 AwAUI `WindowDecorations.ExtendClientArea` + `data-window-region` 保留原生圆角、阴影、拖拽、边缘缩放、系统菜单与 Win11 Snap Layouts。
 - **亮色 / 暗色主题**：工具栏太阳/月亮按钮一键切换，Arc 主题 token、全部应用 CSS 变量、舞台绘制、胶片带绘制与窗口主题同步切换，选择会持久化。
 - **低内存看图**：预览级按窗口适配解码（桌面 8 MP / 移动 3 MP），放大时才提升到完整级别（桌面 24 MP / 移动 8 MP）；8 位主路径直接解码进 `AwAUI.Graphics.Bitmap` 的非托管像素，无中间整帧拷贝；旧位图延迟安全释放；缩略图直接生成 Bitmap、限制并发并缩小缓存。24 MP JPEG 在 1200×800 查看器中的无头峰值工作集从 **343.9 MB 降到 134.2 MB**，私有内存从 **303.6 MB 降到 91.4 MB**。
@@ -25,11 +26,19 @@
 |---|---|
 | ![heic info](./docs/screenshots/viewer-heic-info.png) | ![mobile viewer](./docs/screenshots/mobile-viewer.png) |
 
+| 浏览器 WASM · 图库（GitHub Pages `/Picasa.AwA/` 子路径） | 浏览器 WASM · HEIC 信息面板 |
+|---|---|
+| ![wasm library](./docs/screenshots/wasm-library.png) | ![wasm heic info](./docs/screenshots/wasm-heic-info.png) |
+
+浏览器 WASM 移动端查看器（390×844 @2x）：
+
+![wasm mobile viewer](./docs/screenshots/wasm-mobile-viewer.png)
+
 真实桌面窗口（无系统标题栏；顶部即自定义标题栏，右侧为亮暗切换、选择文件、最小化、最大化、关闭）：
 
 ![desktop custom titlebar](./docs/screenshots/desktop-custom-titlebar.png)
 
-> 前六张截图由 `tools/Picasa.AwA.Preview` 在 `AwAUI.Headless` + 软件渲染后端中确定性渲染生成（无头环境没有 `HostWindow`，因此不含窗口三键）；最后一张为实际运行中的 Windows 桌面窗口。
+> 前六张截图由 `tools/Picasa.AwA.Preview` 在 `AwAUI.Headless` + 软件渲染后端中确定性渲染生成（无头环境没有 `HostWindow`，因此不含窗口三键）；最后一张为实际运行中的 Windows 桌面窗口。三张浏览器截图由 Edge headless 打开发布产物在 `/Picasa.AwA/` 子路径实测生成。
 
 ## 功能
 
@@ -52,6 +61,14 @@
 - 桌面快捷键：`←/→` 上一张/下一张，`Home/End` 首尾，`Esc` 返回，`0` 适应，`1` 实际像素，`+/-` 缩放，`Space` 播放/暂停动画，`F` 胶片带，`I` 信息面板，`Ctrl+O` 打开文件夹。
 - 手机：点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
 
+### 浏览器版本（WASM）
+- 通过 `AwAUI.Browser.App` 的 `BrowserAppBuilder` 启动，使用浏览器 `Platform.Files`（`<input type=file>`）多选本地图片；无本地路径的文件经 `OpenReadAsync` 内存流交给共享 `ImageCodecService` 解码，格式支持与桌面一致。
+- 已在 Edge headless 实测 14 个样本：JPEG、PNG、WebP、TIFF（单页与 3 页）、QOI、BMP、Netpbm PGM、GIF 动图、HEIC、24 MP JPEG（按移动预算降采样到预览级）、损坏 JPEG 错误卡片；同时验证亮/暗主题切换、信息面板、胶片带、键盘导航与 `?renderer=software` 软件渲染回退。
+- 浏览器没有文件夹选择器：`AppStore.CanPickFolder` 对 Browser 返回 `false`，顶栏/空状态/侧栏入口与 `Ctrl+O` 自动显示或回退为“选择图片”；`OpenFolderPickerAsync` 也会兜底调用文件选择器。浏览器不渲染桌面窗口三键，自定义标题栏退化为普通顶栏。
+- 浏览器端跳过磁盘缩略图缓存与 `lists.txt` 持久化（关闭页面后最近/收藏/主题记录不保留，侧栏有提示）；收藏与最近查看在当前页面会话内按临时 item id 正常工作；缩略图 LRU 64 条、单并发解码，打开图片沿用移动端 3 MP 预览 / 8 MP 完整预算。
+- `wwwroot/index.html` 内联启动脚本只负责加载 WebAssembly 运行时并在启动完成后移除加载遮罩；全部 UI 仍由 AwAUI 在 `<canvas id="app">` 上绘制。内嵌 Noto Sans 拉丁字体，中文字形在首次缺字时按需加载 `fonts/NotoSansSC-Regular.otf`（GB2312 常用字 + UI 用字子集，OFL 许可，见 `fonts/OFL.txt`）。
+- 所有静态资源使用相对路径，可直接部署到 GitHub Pages 项目子路径 `/Picasa.AwA/`；`wwwroot/.nojekyll` 防止下划线目录（`_framework` / `_content`）被 Jekyll 忽略。
+
 ### 自定义标题栏与主题
 - `WindowOptions.Decorations = WindowDecorations.ExtendClientArea`，`MinWidth=360`、`MinHeight=480`、圆角 Round。
 - 顶栏根元素 `data-window-region="caption"` 负责拖动、双击最大化/还原、右键系统菜单和贴边；搜索框显式 `client`；交互控件自动解析为 client；三键分别标记 `minimize` / `maximize` / `close`，最大化状态监听 `StateChanged` 切换图标。
@@ -68,6 +85,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.App         纯 C# 组件、AppStore、StageController、Filmstrip、WindowControls、主题、缩略图服务
 ├─ src/Picasa.AwA.Desktop     AwAUI.Desktop.App 入口（net11.0），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Android     AwAUI.Android.App 入口（net11.0-android），NativeAOT 发布目标
+├─ src/Picasa.AwA.Browser     AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 启动壳/字体，GitHub Pages 静态站点
 ├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（24 个测试）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
 └─ assets/                    app.ico、app-icon.png、app-icon-64.png（由 --gen-icons 生成）
@@ -113,15 +131,34 @@ dotnet publish src/Picasa.AwA.Android/Picasa.AwA.Android.csproj -c Release -f ne
 - 已用 `aapt2 dump badging` 验证：`android-arm64` 的 `native-code` 只有 `arm64-v8a`，`android-x64` 只有 `x86_64`；两个 APK 均带 `mipmap-xxxhdpi/ic_launcher` 品牌图标，且不含 Mono 运行时或托管程序集。
 - App 通过系统文件选择器（SAF）多选图片或选择文件夹，Content URI 经 `OpenReadAsync` 解码，无需存储权限。**尚未在真机/模拟器实测。**
 
+### 浏览器（WebAssembly，GitHub Pages）
+```powershell
+# 发布 Release WebAssembly 静态站点（产物 Web 根目录：artifacts/publish/browser-wasm/wwwroot）
+dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o artifacts/publish/browser-wasm
+
+# 本地用任意静态文件服务器托管 wwwroot；例如：
+# python -m http.server 8080 --directory artifacts/publish/browser-wasm/wwwroot
+# 打开 http://localhost:8080/ （可加 ?renderer=software 强制软件渲染）
+```
+- 产物 `wwwroot` 约 28 MB（包含 `.br` / `.gz` 预压缩文件；去除预压缩文件后约 15 MB，其中中文字体子集约 2.8 MB），包含 `index.html`、`favicon.png`、`.nojekyll`、`_framework/`、`_content/`、`fonts/`。
+- 相对路径设计支持部署到任意子路径；GitHub Pages 项目主页地址为 <https://startewho.github.io/Picasa.AwA/>。
+- 默认不启用 WASM AOT（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载）；Release 发布输出无优化警告属预期。
+
 ### GitHub Releases（`.github/workflows/release.yml`）
 - **自动触发**：推送形如 `v0.3.1` 的标签（`git tag v0.3.1 && git push origin v0.3.1`）时，自动测试并发布。
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
-- **构建 Job（`windows-latest`，按架构矩阵并行）**：
-  1. `Desktop NativeAOT (win-x64)` 与 `Desktop NativeAOT (win-arm64)`：安装 .NET 10 + 11；`win-x64` 运行 24 个测试；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；分别发布并打包 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`（含 exe、README、LICENSE）。
-  2. `Android NativeAOT (android-arm64)` 与 `Android NativeAOT (android-x64)`：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别以 `-r android-arm64` / `-r android-x64` 发布 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`（每个 APK 只含一个 ABI）。
-- **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明。
+- **构建 Job**：
+  1. `Desktop NativeAOT (win-x64)` 与 `Desktop NativeAOT (win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 24 个测试；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；分别发布并打包 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`（含 exe、README、LICENSE）。
+  2. `Android NativeAOT (android-arm64)` 与 `Android NativeAOT (android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别以 `-r android-arm64` / `-r android-x64` 发布 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`（每个 APK 只含一个 ABI）。
+  3. `Browser WebAssembly`（`ubuntu-latest`）：安装 .NET 10 + 11，`dotnet publish src/Picasa.AwA.Browser`，将 `wwwroot` 打包为 `Picasa.AwA-<version>-web-wasm.zip`。
+- **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明（含 Windows、Android、Web WASM 包与在线地址）。
 - **Android 发布签名（可选 secrets）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置时使用 .NET Android 默认调试签名，APK 文件名仍为 `-Signed.apk`；Release 说明会注明签名方式。
 - 依赖 GitHub 托管 runner 上的 Android SDK/NDK；workflow 会打印 `ANDROID_HOME`、`JAVA_HOME`、已安装 NDK 列表，并显式传入 `AndroidSdkDirectory` / `JavaSdkDirectory`。
+
+### GitHub Pages（`.github/workflows/pages.yml`）
+- 触发：推送到 `master` / `main` 分支，或手动 Actions → GitHub Pages → Run workflow。
+- 流程：`dotnet publish src/Picasa.AwA.Browser -c Release -o out/browser` → 校验 `wwwroot` 关键文件 → `actions/configure-pages@v5` → `actions/upload-pages-artifact@v3`（`out/browser/wwwroot`）→ `actions/deploy-pages@v4`；权限为 `contents: read`、`pages: write`、`id-token: write`。
+- 首次使用的仓库需在 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**（仓库当前 `has_pages=false`；`configure-pages` 的自动启用 `enablement` 需要额外 PAT，默认 `GITHUB_TOKEN` 无权限）。启用后访问 <https://startewho.github.io/Picasa.AwA/>，部署在 `/Picasa.AwA/` 子路径。
 
 ### 测试与无头预览
 ```powershell
@@ -139,7 +176,7 @@ dotnet run --project tools/Picasa.AwA.Preview -- --folder C:\Temp\picasa-samples
 | 分级解码 | 打开时按预览预算（桌面 8 MP / 移动 3 MP）选择 2 的幂缩放，避免一开始就分配整幅 24–48 MP 像素；放大时再按完整预算（桌面 24 MP / 移动 8 MP）后台提升，并保留当前缩放/平移 |
 | 零中间拷贝直写 Bitmap | `ImageCodecService.DecodeFrameToBitmapAsync` 使用 `ImageFrame.CopyPixels` 直接写入 `AwAUI.Graphics.Bitmap` 的非托管内存（BGRA 预乘），正常 8 位路径不再同时持有 `IDecodedImage` 与 `byte[]` 两份整帧；HDR/浮点/尺寸回退时才走 `IDecodedImage + ToFloats` 色调映射 |
 | 旧图及时释放 | `StageController` 记录 Bitmap 所有权，被替换的已解码位图在下一帧替换 DisplayList 后（80ms 延迟）安全 `Dispose`，动画旧帧同理；共享缩略图不误释放 |
-| 缩略图减负 | 直接解码到 Bitmap；网格 384px / 胶片带 192px；解码并发桌面 2 / 移动 1；内存 LRU 条目桌面 220 / 移动 80 |
+| 缩略图减负 | 直接解码到 Bitmap；网格 384px / 胶片带 192px；解码并发桌面 2 / 移动与浏览器 1；内存 LRU 条目桌面 220 / 移动 80 / 浏览器 64 |
 | 动画预算 | 每帧直接解码成独立 Bitmap（桌面 4 MP / 移动 1.5 MP 上限），帧间延迟 20–30s 钳制，取消/陈旧帧立即 Dispose |
 
 实测（`big-24mp.jpg`，6000×4000，1.06 MB，1200×800 查看器，无头软件渲染，120 帧）：
@@ -169,6 +206,7 @@ dotnet run --project tools/Picasa.AwA.Preview -- --folder C:\Temp\picasa-samples
 - **AVIF**：SimdCodecs 源码主干已有解码器，但 NuGet `2.1.0` 门面尚未包含，本版本未启用。
 - **色彩/HDR**：尚未执行完整 ICC 色彩管理，按解码后的 RGB 数值显示并在信息面板提示；HDR 统一做 SDR 色调映射，不支持 HDR 输出。
 - **超大图**：当前采用“预览/完整两级预算 + 2 的幂缩放 + 整幅解码”策略，尚未实现 512px 瓦片金字塔与窗口区域按需解码；超过完整预算（桌面 24 MP / 移动 8 MP）的图片在 100% 时仍会被降采样。
+- **浏览器版本限制**：浏览器无法直接打开本地文件夹，请用“选择图片”多选；受 AwAUI `BrowserStorageFile.OpenReadAsync` 实现限制，单个文件上限 256 MB，且每次读取/解码会完整读入浏览器内存（WASM 32 位地址空间）；关闭页面后收藏/最近/主题不持久化（会话内收藏与最近查看正常）；WebDAV/本地文件 URL 等未支持。首次加载与中文字体按需下载需联网（或自托管 `wwwroot`）；真实 Firefox/Safari/移动端真机与 WASM AOT 仍待进一步验证（本机用 Edge headless 验证了 Chromium 内核、子路径部署与软件渲染 fallback）。
 - 尚未实现：多选/范围选择、右键菜单、复制到剪贴板、回收站、幻灯片、拖放打开、双指捏合、WIC/Magick 可选扩展 Provider、面向 100 MP 级超大图的磁盘瓦片缓存。
 - Android 完成了 NativeAOT 构建/发布验证（arm64 与 x64 分开打包，APK 仅含对应 ABI 的原生 `.so` 与启动图标），但 **尚未在真机或模拟器上运行验证**。
 - Windows ARM64 已配置 NativeAOT 发布命令与 GitHub Actions 构建（自动补齐 MSVC ARM64 工具），本机因未安装 ARM64 工具链未产出本地 ARM64 exe。
@@ -177,4 +215,5 @@ dotnet run --project tools/Picasa.AwA.Preview -- --folder C:\Temp\picasa-samples
 
 - AwAUI / AwA.Arc：MIT。
 - Sdcb.SimdCodecs（含 HEIF/EXIF/ICC）：MIT；**HEVC/HEIC 编解码受专利约束**，MIT 不授予 HEVC 专利许可；若分发含 HEIC 的构建，请先评估专利义务或使用 `-p:EnableHeif=false`。
+- 浏览器版本中文字体子集基于 Noto Sans CJK SC（SIL Open Font License 1.1），许可文件位于 `src/Picasa.AwA.Browser/wwwroot/fonts/OFL.txt`；字体由 `fontTools` 按 GB2312 常用字与界面文字裁剪。
 - 截图示例图由 `tools/Picasa.AwA.Preview/SampleImages.cs` 程序化生成；HEIC 测试图来自 Sdcb.SimdCodecs 公开测试素材（CC0），未随仓库分发。

@@ -20,6 +20,7 @@ public sealed class AppStore
     private readonly ImageCodecService _codec = new();
     private readonly ThumbnailService _thumbnails;
     private readonly ConcurrentQueue<Action> _posted = new();
+    private readonly Dictionary<string, MediaItem> _sessionItems = new(StringComparer.Ordinal);
     private string? _listsPath;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _docCts;
@@ -34,8 +35,8 @@ public sealed class AppStore
 
     public AppStore()
     {
-        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
-        _thumbnails = new ThumbnailService(_codec, null, mobile ? 80 : 220);
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
+        _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220);
         Stage.DetailRequested += OnDetailRequested;
     }
 
@@ -79,14 +80,17 @@ public sealed class AppStore
 
     public void ConfigureStorage(AppPaths paths)
     {
-        try { _thumbnails.EnableDiskCache(Path.Combine(paths.Cache, "thumbs")); } catch { }
-        try
+        if (!OperatingSystem.IsBrowser())
         {
-            Directory.CreateDirectory(paths.AppData);
-            _listsPath = Path.Combine(paths.AppData, "lists.txt");
-            LoadLists();
+            try { _thumbnails.EnableDiskCache(Path.Combine(paths.Cache, "thumbs")); } catch { }
+            try
+            {
+                Directory.CreateDirectory(paths.AppData);
+                _listsPath = Path.Combine(paths.AppData, "lists.txt");
+                LoadLists();
+            }
+            catch { _listsPath = null; }
         }
-        catch { _listsPath = null; }
         if (PicasaApplication.ForceLightTheme is { } forced)
         {
             bool light = forced;
@@ -174,20 +178,38 @@ public sealed class AppStore
         }), TaskScheduler.Default);
     }
 
+    /// <summary>
+    /// Stable key for favorites/recents. Real paths are persisted; browser-picked files have no path and
+    /// live only for the current page session, keyed by their transient item id.
+    /// </summary>
+    private static string? StorageKeyOf(MediaItem item)
+    {
+        if (!string.IsNullOrEmpty(item.FilePath)) return item.FilePath;
+        return OperatingSystem.IsBrowser() ? item.Id : null;
+    }
+
+    private void RememberSessionItem(MediaItem item)
+    {
+        if (OperatingSystem.IsBrowser() && string.IsNullOrEmpty(item.FilePath))
+            _sessionItems[item.Id] = item;
+    }
+
     public bool IsFavorite(MediaItem item)
     {
-        var key = item.FilePath ?? item.Location;
+        var key = StorageKeyOf(item);
+        if (key is null) return false;
         return Favorites.Peek().Any(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
     }
 
     public void ToggleFavorite(MediaItem item)
     {
-        if (item.FilePath is null)
+        var key = StorageKeyOf(item);
+        if (key is null)
         {
             Toast("已选择的外部图片暂不能收藏");
             return;
         }
-        var key = item.FilePath;
+        RememberSessionItem(item);
         var list = Favorites.Peek().ToList();
         int idx = list.FindIndex(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
         if (idx >= 0)
@@ -206,10 +228,12 @@ public sealed class AppStore
 
     private void TrackRecent(MediaItem item)
     {
-        if (item.FilePath is null) return;
+        var key = StorageKeyOf(item);
+        if (key is null) return;
+        RememberSessionItem(item);
         var list = Recents.Peek().ToList();
-        list.RemoveAll(p => string.Equals(p, item.FilePath, StringComparison.OrdinalIgnoreCase));
-        list.Insert(0, item.FilePath);
+        list.RemoveAll(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+        list.Insert(0, key);
         if (list.Count > 120) list.RemoveRange(120, list.Count - 120);
         Recents.Value = list.ToArray();
         SaveLists();
@@ -218,6 +242,7 @@ public sealed class AppStore
     public static IReadOnlyList<QuickFolder> GetQuickFolders()
     {
         var result = new List<QuickFolder>();
+        if (OperatingSystem.IsBrowser()) return result;
         void Add(string label, Environment.SpecialFolder folder)
         {
             try
@@ -501,8 +526,19 @@ public sealed class AppStore
     }
 
     /// <summary>Cold-start entry: explicit path argument, or the user's Pictures folder when available.</summary>
+    /// <summary>True when the platform file picker can pick a folder (false in most browsers).</summary>
+    public static bool CanPickFolder(PlatformServices platform)
+    {
+        // The browser storage provider reports All capabilities but OpenFolderAsync is a no-op.
+        if (OperatingSystem.IsBrowser()) return false;
+        try { return platform.Files.IsSupported && (platform.Files.Capabilities & FilePickerCapabilities.OpenFolder) != 0; }
+        catch { return false; }
+    }
+
     public async Task LoadInitialAsync(string? argument)
     {
+        // The browser has no local file system to auto-scan; wait for the user to pick image files.
+        if (OperatingSystem.IsBrowser()) return;
         try
         {
             if (!string.IsNullOrWhiteSpace(argument))
@@ -523,16 +559,33 @@ public sealed class AppStore
         }
     }
 
+    private IReadOnlyList<MediaItem> ResolveStoredItems(IReadOnlyList<string> keys)
+    {
+        var list = new List<MediaItem>();
+        foreach (var key in keys)
+        {
+            if (File.Exists(key))
+            {
+                list.Add(MediaItem.FromPath(key));
+            }
+            else if (_sessionItems.TryGetValue(key, out var item))
+            {
+                list.Add(item);
+            }
+        }
+        return list;
+    }
+
     public async Task ShowFavoritesAsync()
     {
-        var list = Favorites.Peek().Where(File.Exists).Select(p => MediaItem.FromPath(p)).ToArray();
+        var list = ResolveStoredItems(Favorites.Peek());
         await LoadItemsAsync(list, LibrarySource.Favorites, "收藏", null, false);
-        if (list.Length == 0) Toast("还没有收藏：在查看器中点击 ♥ 收藏图片");
+        if (list.Count == 0) Toast("还没有收藏：在查看器中点击 ♥ 收藏图片");
     }
 
     public async Task ShowRecentAsync()
     {
-        var list = Recents.Peek().Where(File.Exists).Select(p => MediaItem.FromPath(p)).ToArray();
+        var list = ResolveStoredItems(Recents.Peek());
         await LoadItemsAsync(list, LibrarySource.Recent, "最近查看", null, false);
     }
 
@@ -554,6 +607,11 @@ public sealed class AppStore
 
     public async Task OpenFolderPickerAsync(PlatformServices platform)
     {
+        if (!CanPickFolder(platform))
+        {
+            await OpenFilesPickerAsync(platform).ConfigureAwait(false);
+            return;
+        }
         try
         {
             var options = new FilePickerOptions { Title = "打开图片文件夹" };
@@ -581,7 +639,8 @@ public sealed class AppStore
             }
             if (result.Status == PickerStatus.Unsupported)
             {
-                Toast("此平台不支持选择文件夹，请改用“选择图片”");
+                // Browser / restricted platforms: transparently fall back to picking individual image files.
+                await OpenFilesPickerAsync(platform).ConfigureAwait(false);
                 return;
             }
             if (result.Status == PickerStatus.Failed) Toast("打开文件夹失败：" + Short(result.Error?.Message ?? "", 80));

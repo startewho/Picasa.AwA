@@ -37,7 +37,7 @@ public sealed record QuickFolder(string Label, string Path);
 
 public static class AppLimits
 {
-    private static bool Mobile => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+    private static bool Mobile => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
 
     /// <summary>Initial decode budget: enough for fit-to-window viewing without paying full-resolution memory up front.</summary>
     public static long PreviewPixels => Mobile ? 3_000_000 : 8_000_000;

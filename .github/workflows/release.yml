@@ -223,9 +223,54 @@ jobs:
           path: out/package/*
           if-no-files-found: error
 
+  browser-wasm:
+    name: Browser WebAssembly
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Compute version
+        run: |
+          v="${VERSION#v}"
+          if [ -z "$v" ]; then echo 'Release version is empty.' >&2; exit 1; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Building Picasa.AwA $v (browser-wasm)"
+
+      - name: Publish Browser WebAssembly
+        run: |
+          dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj \
+            -c Release -p:Version="$APP_VERSION" -o out/browser
+
+      - name: Package WebAssembly static site zip
+        run: |
+          test -f out/browser/wwwroot/index.html
+          test -f out/browser/wwwroot/.nojekyll
+          cd out/browser/wwwroot
+          zip -r -q "../../Picasa.AwA-${APP_VERSION}-web-wasm.zip" .
+          cd ../..
+          ls -lh "Picasa.AwA-${APP_VERSION}-web-wasm.zip"
+
+      - name: Upload Browser artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-wasm
+          path: out/Picasa.AwA-*-web-wasm.zip
+          if-no-files-found: error
+
   release:
     name: Create GitHub Release
-    needs: [desktop-nativeaot, android-nativeaot]
+    needs: [desktop-nativeaot, android-nativeaot, browser-wasm]
     if: github.ref_type == 'tag' || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
@@ -255,7 +300,7 @@ jobs:
         run: |
           cd dist
           ls -la
-          sha256sum * > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
 
       - name: Create release
         uses: softprops/action-gh-release@v2
@@ -268,16 +313,22 @@ jobs:
           body: |
             ## Picasa.AwA ${{ steps.tag.outputs.tag }}
 
-            AwAUI 纯 C# 代码优先看图软件，Windows 桌面与 Android 均为 NativeAOT。
+            AwAUI 纯 C# 代码优先看图软件，Windows 桌面与 Android 均为 NativeAOT，同时提供浏览器 WebAssembly 版本。
 
             ### 下载
             - `Picasa.AwA-*-win-x64-nativeaot.zip`：Windows x64 原生可执行文件（CoreCLR NativeAOT）。
             - `Picasa.AwA-*-win-arm64-nativeaot.zip`：Windows ARM64 原生可执行文件（CoreCLR NativeAOT）。
             - `Picasa.AwA-*-android-arm64-nativeaot.apk`：Android arm64-v8a NativeAOT APK（.NET 11 for Android）。
             - `Picasa.AwA-*-android-x64-nativeaot.apk`：Android x86_64 NativeAOT APK（.NET 11 for Android）。
+            - `Picasa.AwA-*-web-wasm.zip`：浏览器 WebAssembly 静态站点（解压后托管其中的 `wwwroot` 目录即可）。
             - `SHA256SUMS.txt`：校验和。
 
             解压 Windows zip 后运行 `Picasa.AwA.exe`，可传入文件夹或图片路径。
+
+            ### 在线体验
+            - GitHub Pages 项目主页：https://startewho.github.io/Picasa.AwA/
+            - 浏览器版本支持 JPEG、PNG/APNG、WebP、GIF、TIFF、BMP、ICO/CUR、QOI、Netpbm、JPEG 2000、JBIG2、HEIC 等格式；图片只在浏览器本地解码，不会上传到服务器。
+            - 浏览器无法直接读取本地文件夹，请点击“选择图片”（单个文件上限约 256 MB，实际受浏览器可用内存限制）；关闭页面后最近查看/收藏/主题等记录不会保留（与桌面版不同）。
 
             ### 说明
             - Android 按 ABI 分开打包：`android-arm64` 仅包含 `lib/arm64-v8a/libPicasa.AwA.Android.so`，`android-x64` 仅包含 `lib/x86_64/libPicasa.AwA.Android.so`。

@@ -5,6 +5,7 @@
     <Project Path="src/Picasa.AwA.App/Picasa.AwA.App.csproj" />
     <Project Path="src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj" />
     <Project Path="src/Picasa.AwA.Android/Picasa.AwA.Android.csproj" />
+    <Project Path="src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Picasa.AwA.Tests/Picasa.AwA.Tests.csproj" />

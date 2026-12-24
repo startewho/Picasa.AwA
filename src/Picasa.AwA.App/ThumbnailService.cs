@@ -33,7 +33,7 @@ public sealed class ThumbnailService
     {
         _codec = codec;
         _maxEntries = Math.Max(32, maxEntries);
-        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
         int decodeConcurrency = mobile ? 1 : 2;
         _decodeGate = new SemaphoreSlim(decodeConcurrency, decodeConcurrency);
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory) ? null : cacheDirectory;

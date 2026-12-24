@@ -12,6 +12,7 @@ internal sealed class LibraryTopBar : Component
         var store = Use<AppStore>();
         var platform = Platform;
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        bool filesFirst = mobile || !AppStore.CanPickFolder(platform);
         bool light = store.IsLightTheme.Value;
 
         var searchBox = new Div
@@ -62,9 +63,9 @@ internal sealed class LibraryTopBar : Component
                     Class = "desktop-only",
                     Children =
                     [
-                        Ui.TextButton(mobile ? "选择图片" : "打开文件夹", mobile ? ArcIcons.FileImage : ArcIcons.FolderOpen, e =>
+                        Ui.TextButton(filesFirst ? "选择图片" : "打开文件夹", filesFirst ? ArcIcons.FileImage : ArcIcons.FolderOpen, e =>
                         {
-                            if (mobile) _ = store.OpenFilesPickerAsync(platform);
+                            if (filesFirst) _ = store.OpenFilesPickerAsync(platform);
                             else _ = store.OpenFolderPickerAsync(platform);
                         }, variant: "soft"),
                     ],

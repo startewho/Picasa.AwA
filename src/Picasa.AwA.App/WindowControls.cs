@@ -42,7 +42,7 @@ internal sealed class WindowControls : Component
     protected override Node Build()
     {
         var window = HostWindow ?? _window;
-        if (window is null || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsMacOS())
+        if (window is null || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser() || OperatingSystem.IsMacOS())
             return new Fragment();
         bool max = _maximized.Value || window.WindowState == WindowState.Maximized;
 

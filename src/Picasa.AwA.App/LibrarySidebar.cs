@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AwA.Arc;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 
@@ -45,27 +46,43 @@ internal sealed class LibrarySidebar : Component
             }
         }
 
-        children.Add(new Div
+        bool canPickFolder = AppStore.CanPickFolder(platform);
+        var footer = new NodeList();
+        if (canPickFolder)
         {
-            Class = "sidebar-footer",
-            Children =
-            [
-                new Div
-                {
-                    Class = "sidebar-open-btn",
-                    Role = Role.Button,
-                    TabIndex = 0,
-                    OnClick = e => { _ = store.OpenFolderPickerAsync(platform); },
-                    Children =
-                    [
-                        new Icon(ArcIcons.FolderOpen) { Size = "16px" },
-                        new Text("打开文件夹"),
-                    ],
-                },
-                Ui.TextButton("选择图片文件", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small", extraClass: "sidebar-file-btn"),
-                new Text("图片留在本机；缩略图缓存只保存在应用缓存目录。") { Class = "sidebar-hint" },
-            ],
-        });
+            footer.Add(new Div
+            {
+                Class = "sidebar-open-btn",
+                Role = Role.Button,
+                TabIndex = 0,
+                OnClick = e => { _ = store.OpenFolderPickerAsync(platform); },
+                Children =
+                [
+                    new Icon(ArcIcons.FolderOpen) { Size = "16px" },
+                    new Text("打开文件夹"),
+                ],
+            });
+            footer.Add(Ui.TextButton("选择图片文件", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small", extraClass: "sidebar-file-btn"));
+        }
+        else
+        {
+            footer.Add(new Div
+            {
+                Class = "sidebar-open-btn",
+                Role = Role.Button,
+                TabIndex = 0,
+                OnClick = e => { _ = store.OpenFilesPickerAsync(platform); },
+                Children =
+                [
+                    new Icon(ArcIcons.FileImage) { Size = "16px" },
+                    new Text("选择图片"),
+                ],
+            });
+        }
+        footer.Add(new Text(OperatingSystem.IsBrowser()
+            ? "图片只在浏览器本地解码，不会上传到服务器；关闭页面后记录不会保留。"
+            : "图片留在本机；缩略图缓存只保存在应用缓存目录。") { Class = "sidebar-hint" });
+        children.Add(new Div { Class = "sidebar-footer", Children = footer });
 
         return new Div
         {
