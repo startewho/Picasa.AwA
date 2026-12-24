@@ -1,0 +1,122 @@
+# 更新记录
+
+本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
+
+## v0.15 PowerShell 按平台打包脚本
+- 新增统一入口 `tools/package.ps1`：支持 `-Platform windows|linux|android|browser|all`、`-Arch auto|x64|arm64|all`、`-Rid`、`-Version`、`-OutputDir`、`-PublishRoot`、`-SkipPublish` / `-SkipSmokeTest` / `-SkipTests`；自动执行测试、`dotnet publish`、桌面冒烟与打包。
+- 新增独立打包脚本（PowerShell）：`tools/ci/package-windows.ps1`（zip）、`package-linux.ps1`（纯 .NET `TarWriter` tar.gz，0755 可执行权限 + `.desktop` + 图标）、`package-android.ps1`（签名 APK + mapping）、`package-browser.ps1`（`wwwroot` 内容平铺 zip）。
+- Android 支持 `-AndroidKeystore`（路径/Base64）及对应密码、别名参数，或 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 环境变量；未配置时使用默认调试签名。
+- CI 与 Release 工作流统一调用上述打包脚本；原 `tools/ci/package-linux.sh` 保留。
+
+## v0.14 独立设置窗口、Arc 组件 UI 与细滚动条
+- 设置页改为**独立窗口**（`SettingsWindowService`，`WindowManager.OpenOrActivate`，归属主窗口、非模态、单实例、1060×748、可拖动标题栏与窗口三键），主窗口查看状态不丢失；不支持多窗口的宿主自动降级为嵌入层。
+- 设置界面按设计稿重做（全部使用 AwA.Arc 组件：`Card`、`Button`、`ActionButton`、`Badge`、`Switch`、`ProgressRing`、`SegmentedControl`、`Input`、`Field`、`EmptyState`、`ScrollArea`）：
+  - 左侧“文件关联 / 用其他软件打开”导航；右侧紧凑标题与内容，移除冗余说明文字。
+  - 文件关联：`ProgressRing` + 已关联扩展名计数 + 全部关联/取消全部/默认应用设置；`SegmentedControl` 过滤（全部/已关联/未关联）；单列格式列表 + 开关（14 组格式、35 个扩展名）。
+  - 外部程序：单列卡片列表（名称、路径、参数、编辑/删除）；添加/编辑使用窗口内 Arc 表单弹窗；支持 `UpdateExternalApp`。
+  - 移除旧双列卡片网格、长说明与警告横幅。
+- **细滚动条**：`--app-scroll-thumb` 暗/亮主题变量；`grid-scroll`、`info-scroll`、`sidebar`、`context-menu`、设置窗口导航与内容区统一 `scrollbar-width: thin; scrollbar-color: var(--app-scroll-thumb) transparent;`；Windows 经典滚动条缩为 8px 透明轨道 + 6px 圆角细滑块。
+- 设计稿与截图归档于 `docs/design/settings-window/`。
+
+## v0.13 Windows 设置页：文件关联与外部程序
+- 新增 `SettingsOverlay` / `SettingsView`、顶部齿轮入口，支持 `Esc` / 返回 / 鼠标后退键关闭。
+- **文件关联（Windows）**：`WindowsFileAssociations` 通过 Win32 P/Invoke 写入当前用户注册表（`HKCU\Software\Classes\PicasaAwA.Image`、`.ext` 默认 ProgID、`OpenWithProgids`、`Software\RegisteredApplications`、`Software\Picasa.AwA\Capabilities\FileAssociations`），`shell\open\command = "<exe>" "%1"`，调用 `SHChangeNotify(SHCNE_ASSOCCHANGED)`；提供单格式/全部关联/取消与“系统默认应用”（`ms-settings:defaultapps`）。
+- **用其他软件打开**：`ExternalApp(Name, ExecutablePath, Arguments)` 配置持久化到 `lists.txt`（`EXTAPP` Base64 字段）；右键菜单为本地图片显示“用 <名称> 打开”，未配置时显示“用其他软件打开…”入口；`{file}` 替换为带引号的图片路径。
+- 图片右键菜单、`ContextMenuOverlay` 支持多个外部程序；`ExternalAppBridge` 启动外部程序（桌面 `Process.Start`）。
+
+## v0.12 桌面鼠标操作增强
+- 支持鼠标后退键（X1）：依次关闭右键菜单/退出幻灯片/查看器返回图库/关闭移动侧栏。
+- 查看器左右两侧整条竖向区域（宽 18%，72–240px，覆盖全高）单击切换上一张/下一张；侧边拖拽仍可平移，侧边双击不触发适应切换。
+
+## v0.11 交互动画与占位图修复
+- 切换图片动画：旧图按方向滑出淡出、新图反向滑入淡入（260ms 三次缓出）；加载期间保留旧图不闪黑；打开首图淡入并轻微缩放落位。
+- 修复“打开/切换图片先闪现缩略图占位、左上角小图再放大”的问题：移除 `LoadActive` 占位图传入，修正视口未变时的 `_needsFit` 应用与首帧缩放读数。
+- 界面 CSS 微动画：右键菜单、信息面板、移动侧栏、Toast、拖放提示、幻灯片条、错误卡片、缩略图淡入等。
+- 胶片带切换图片时当前项 190ms 缓出平滑居中。
+
+## v0.10 快速浏览流程
+- 通过文件选择/文件夹选择/SAF“使用此文件夹”/快捷位置/拖放文件夹加载后，自动进入查看器打开第一张图片。
+- 图库缩略图单击/轻点直接打开查看器，移除底部“已选择 + 查看”选择条。
+- 浏览器冒烟脚本验证文件夹选择后自动进入首图并返回网格。
+
+## v0.9 Android 稳定性、返回键与触摸手势
+- Android 返回键逐级返回（关闭菜单/退出幻灯片/关闭信息面板/查看器返回图库/关闭侧栏），主图库界面调用 `MoveTaskToBack(true)` 最小化后台任务；`MainActivity` 使用 `SingleTask` 避免重复创建 Activity。
+- Activity 销毁时释放缩略图 LRU、舞台位图/金字塔层级及待退役位图。
+- 查看器新增触摸左右滑动切换（仅在适应状态、单指、距离 ≥64px 且横向主导时）；胶片带新增 120ms 速度采样与松手惯性 fling。
+
+## v0.8 发布范围调整
+- 移除 macOS 与 iOS 的发布配置、打包脚本与 Release/CI 发布产物；相关源码与兼容分支保留在仓库中，不作发布目标。
+
+## v0.7 图片操作与播放增强
+- 右键菜单、剪贴板复制图片/文件、删除与系统回收站（Windows `SHFileOperationW` / macOS `~/.Trash` / Linux XDG Trash；其他平台仅移除列表）、幻灯片播放（2/3/5/10 秒循环、暂停/继续、上一张/下一张、`Esc` 退出）、拖放打开、双指捏合与单指惯性平移。
+
+## v0.6 滚轮缩放流畅度优化
+- 后台构建显示位图金字塔，缩放时选择最接近层级 level-0 绘制，避免 UI 线程临时生成 mip 造成卡顿；滚轮缩放 60ms 指数缓动；缩放百分比改为源像素语义；清晰度提升时按比例补偿保持画面与读数稳定。
+
+## v0.5 浏览器 WebAssembly 与 GitHub Pages
+- 新增 `Picasa.AwA.Browser`（`AwAUI.Browser.App`），共享全部 App UI 与解码器；浏览器文件夹上传（`webkitdirectory`）、多选文件、拖放目录读取；相对路径资源，可部署到 `/Picasa.AwA/` 子路径；中文字体按需加载。
+
+## v0.4 Windows ARM64 / Android ABI 分开打包
+- Android 按 `android-arm64` / `android-x64` 分别发布单 ABI APK；Windows 配置 `win-arm64` NativeAOT 构建矩阵。
+
+## v0.3 Android NativeAOT、自定义标题栏、亮暗主题、低内存解码
+- Android 使用 .NET 11 Android NativeAOT 运行时；桌面使用 `ExtendClientArea` 自定义标题栏（保留圆角、阴影、Snap Layouts 与系统菜单）；亮/暗主题切换与持久化；预览/完整两级解码预算、直接写入 `Bitmap`、缩略图直出与缓存、旧位图延迟安全释放。
+
+## v0.2 NativeAOT 与响应式
+- Core / Imaging / App 全部 `IsAotCompatible=true`；桌面/平板/手机断点，窄屏抽屉侧栏与信息面板、自适应网格与舞台；安全区适配。
+
+## v0.1 初始版本
+- 图库扫描、虚拟化缩略图网格、查看器舞台、缩放/平移、底部胶片带、信息面板与基础格式支持。
+
+---
+
+## 历史发布与 CI 说明
+
+### 本地手动发布（直接使用 dotnet publish）
+```powershell
+# Windows x64 / ARM64
+dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r win-x64 -p:NativeAot=true -o artifacts/publish/win-x64-nativeaot
+dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r win-arm64 -p:NativeAot=true -o artifacts/publish/win-arm64-nativeaot
+
+# Android arm64 / x64（需 Android workload、JDK、Android SDK/NDK）
+dotnet publish src/Picasa.AwA.Android/Picasa.AwA.Android.csproj -c Release -f net11.0-android -r android-arm64 -p:AndroidPackageFormat=apk -o artifacts/publish/android-arm64
+dotnet publish src/Picasa.AwA.Android/Picasa.AwA.Android.csproj -c Release -f net11.0-android -r android-x64 -p:AndroidPackageFormat=apk -o artifacts/publish/android-x64
+
+# 浏览器 WebAssembly
+dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o artifacts/publish/browser-wasm
+```
+- Linux NativeAOT 需在 Linux 主机上执行（clang、zlib）；`bash tools/ci/package-linux.sh <version> <rid> <publish_dir> <out_dir>` 与 `pwsh tools/ci/package-linux.ps1` 均可打包。
+- 桌面端 `--smoke-test` 启动约 1.2 秒后自动关闭并返回 0；`--smoke-settings` 额外打开独立设置窗口用于冒烟。
+- Windows ARM64 NativeAOT 原生链接需要 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`（GitHub Release 工作流会自动检查并安装）。
+
+### GitHub Releases（`.github/workflows/release.yml`）
+- 推送 `v*` 标签或手动 Run workflow 触发；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 GitHub Release。
+- Jobs：`desktop-nativeaot`（Windows win-x64/win-arm64）、`desktop-nativeaot-linux`（linux-x64/linux-arm64）、`android-nativeaot`（android-arm64/android-x64）、`browser-wasm`；`release` 合并产物、生成 `SHA256SUMS.txt` 并创建 Release（不再包含 macOS/iOS 产物）。
+- Android 可选签名 secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；未配置时使用默认调试签名。
+
+### CI（`.github/workflows/ci.yml`）
+- push `master`/`main`、PR、手动触发；`tests` 矩阵覆盖 Windows / Ubuntu / macOS 运行全部 xUnit 测试（macOS 仅测试）。
+- 构建并验证 Windows（win-x64/win-arm64）、Linux（linux-x64/linux-arm64，Xvfb 冒烟 + 打包）、Android（两 ABI APK）、Browser WASM（Playwright + `tools/browser-smoke.mjs`：子路径、文件夹上传、自动首图、返回网格、控制台 0 错误）。
+- 依赖 GitHub 托管 runner 的 Android SDK/NDK、字体与浏览器环境。
+
+### GitHub Pages（`.github/workflows/pages.yml`）
+- push `master`/`main` 或手动触发：发布 Browser WASM → 校验 `wwwroot` 关键文件 → `upload-pages-artifact` → `deploy-pages`；部署路径 `/Picasa.AwA/`。仓库 Settings → Pages → Source 需选择 **GitHub Actions**。
+
+### 内存优化记录
+| 优化 | 说明 |
+|---|---|
+| 分级解码 | 打开按预览预算（桌面 8 MP / 移动 3 MP），放大时按完整预算（桌面 24 MP / 移动 8 MP）后台提升并保持缩放/平移 |
+| 零中间拷贝直写 Bitmap | `ImageCodecService.DecodeFrameToBitmapAsync` 使用 `ImageFrame.CopyPixels` 直接写入 `AwAUI.Graphics.Bitmap` 非托管内存；HDR/浮点/尺寸回退才走 `IDecodedImage + ToFloats` |
+| 旧图及时释放 | 旧位图及金字塔层级在下一帧后 80ms 延迟 `Dispose`；共享缩略图不误释放；清晰度提升时旧预览位图复用为低层级 |
+| 显示位图金字塔 | 后台 2×2 盒式滤波构建到 64px 的层级（约占位图内存 1/3），缩放时直接选层绘制 |
+| 缩略图减负 | 网格 384px / 胶片带 192px；并发桌面 2 / 移动与浏览器 1；内存 LRU 桌面 220 / 移动 80 / 浏览器 64 |
+| 动画预算 | 每帧直接解码为独立 Bitmap（桌面 4 MP / 移动 1.5 MP），取消/陈旧帧立即 Dispose |
+
+实测（`big-24mp.jpg` 6000×4000，1.06 MB，1200×800 查看器，无头软件渲染，120 帧）：峰值工作集 343.9 MB → **134.2 MB（-61%）**；峰值私有内存 303.6 MB → **91.4 MB（-70%）**（含 .NET 运行时、无头渲染与 UI 的整进程峰值）。
+
+### 已知限制
+- **AVIF**：NuGet `2.1.0` 门面未包含解码器；**色彩/HDR**：未执行完整 ICC 色彩管理，HDR 统一色调映射到 SDR；**超大图**：尚无 512px 瓦片金字塔/区域解码，超预算图片在 100% 时仍会降采样。
+- **浏览器**：不能访问任意本地路径，文件夹通过 `<input webkitdirectory>` 一次性读取，无法自动恢复上次目录/监听磁盘变化；单文件上限 256 MB，解码读入 WASM 内存；关闭页面后最近/收藏/主题不持久化；首次加载与中文字体按需下载需联网或自托管；Firefox/Safari/移动真机与 WASM AOT 仍待验证。
+- **Android**：已完成 arm64/x64 NativeAOT 构建与资源释放/返回键/触摸手势修复，仍建议在目标真机复测连续返回手势与双指捏合。
+- **Linux / Windows ARM64**：原生产物由 GitHub Actions 对应 runner 验证；macOS/iOS 仅保留源码，不参与发布。
+- 尚未实现：多选/范围选择、WIC/Magick 可选扩展 Provider、100 MP 级磁盘瓦片缓存。
