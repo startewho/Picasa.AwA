@@ -35,6 +35,9 @@ public sealed record MediaEntry(MediaItem Item, ImageHeader? Header, ExifInfo Ex
 
 public sealed record QuickFolder(string Label, string Path);
 
+/// <summary>A user-configured external application shown in the image context menu ("用 … 打开").</summary>
+public sealed record ExternalApp(string Name, string ExecutablePath, string Arguments = "");
+
 public enum ContextMenuKind
 {
     Item,

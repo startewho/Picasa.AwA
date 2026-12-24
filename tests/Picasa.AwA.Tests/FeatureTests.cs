@@ -103,6 +103,22 @@ public sealed class FeatureTests
 
     private static Element? ByClass(Session s, string cls) => All(s, e => e.HasClass(cls)).FirstOrDefault();
 
+    private static InputElement? InputByClass(Session s, string cls)
+    {
+        var host = ByClass(s, cls);
+        if (host is null) return null;
+        if (host is InputElement direct) return direct;
+        var stack = new Stack<Element>();
+        stack.Push(host);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is InputElement input) return input;
+            foreach (var child in current.Children) stack.Push(child);
+        }
+        return null;
+    }
+
     private static AppStore StoreOf(Session s) =>
         PicasaShell.ActiveStore ?? throw new InvalidOperationException("PicasaShell store is not active");
 
@@ -449,6 +465,216 @@ public sealed class FeatureTests
         Assert.True(PumpUntil(s, () => store.Stage.HasImage && !store.Stage.IsTransitionActive && store.Phase.Peek() == DocumentPhase.Ready, 12000));
         Assert.True(store.Stage.IsFitMode);
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    private sealed class TempSettingsAppPaths : AppPaths
+    {
+        private readonly string _root;
+        public TempSettingsAppPaths(string root) : base("Picasa.AwA.Tests") { _root = root; }
+        public override string AppData => EnsureDir(Path.Combine(_root, "data"));
+        public override string Cache => EnsureDir(Path.Combine(_root, "cache"));
+        private static string EnsureDir(string path) { Directory.CreateDirectory(path); return path; }
+    }
+
+    [Fact]
+    public void Settings_page_toggles_windows_file_associations()
+    {
+        var fake = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool defaultsOpened = false;
+        FileAssociationBridge.SupportedOverride = true;
+        FileAssociationBridge.QueryOverride = () => fake.ToArray();
+        FileAssociationBridge.SetOverride = (ext, on) =>
+        {
+            if (on) fake.Add(ext); else fake.Remove(ext);
+            return null;
+        };
+        FileAssociationBridge.OpenDefaultAppsOverride = () => defaultsOpened = true;
+        try
+        {
+            PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+            PicasaApplication.AutoOpenIndex = -1;
+            PicasaApplication.AutoOpenInfo = false;
+            using var s = Start();
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+            var store = StoreOf(s);
+            var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
+            Assert.NotNull(settingsBtn);
+            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null && ByClass(s, "assoc-card") is not null), "settings page did not open");
+            Assert.NotNull(ByClass(s, "settings-nav"));
+            Assert.NotNull(ByClass(s, "settings-card"));
+
+            var png = All(s, e => e.HasClass("assoc-card") && e.HasClass("assoc-format-png")).FirstOrDefault();
+            Assert.NotNull(png);
+            ClickAt(s, png!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => fake.Contains("png") && fake.Contains("apng") && store.IsExtensionAssociated("png")), "png format card did not associate");
+            var pngAfter = All(s, e => e.HasClass("assoc-card") && e.HasClass("assoc-format-png")).FirstOrDefault();
+            Assert.NotNull(pngAfter);
+            Assert.True(pngAfter!.HasClass("active"));
+
+            var associateAll = ByClass(s, "settings-action-assoc-all");
+            Assert.NotNull(associateAll);
+            ClickAt(s, associateAll!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => fake.Count == FormatCatalog.AllExtensions.Count && store.AssociatedExtensions.Peek().Count == FormatCatalog.AllExtensions.Count), "associate all failed");
+            var clearAll = ByClass(s, "settings-action-assoc-clear");
+            Assert.NotNull(clearAll);
+            ClickAt(s, clearAll!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => fake.Count == 0 && store.AssociatedExtensions.Peek().Count == 0), "clear associations failed");
+
+            var defaults = ByClass(s, "settings-action-default-apps");
+            Assert.NotNull(defaults);
+            ClickAt(s, defaults!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => defaultsOpened), "default apps button did not invoke the bridge");
+
+            var navExternal = ByClass(s, "settings-nav-external");
+            Assert.NotNull(navExternal);
+            ClickAt(s, navExternal!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "left navigation did not switch to the external apps section");
+            var navAssoc = ByClass(s, "settings-nav-associations");
+            Assert.NotNull(navAssoc);
+            ClickAt(s, navAssoc!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "assoc-card") is not null), "left navigation did not switch back to file associations");
+
+            s.Window.TypeKey(PhysicalKey.Escape);
+            Pump(s, 4);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is null && !store.SettingsOpen.Peek()), "escape did not close settings");
+            Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+        }
+        finally
+        {
+            FileAssociationBridge.SupportedOverride = null;
+            FileAssociationBridge.QueryOverride = null;
+            FileAssociationBridge.SetOverride = null;
+            FileAssociationBridge.OpenDefaultAppsOverride = null;
+        }
+    }
+
+    [Fact]
+    public void Settings_page_adds_external_apps_and_context_menu_opens_with_them()
+    {
+        ExternalApp? launchedApp = null;
+        string? launchedFile = null;
+        ExternalAppBridge.LaunchOverride = (app, file) =>
+        {
+            launchedApp = app;
+            launchedFile = file;
+            return null;
+        };
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        var store = StoreOf(s);
+        var initialApps = store.ExternalApps.Peek().ToArray();
+        try
+        {
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+            var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
+            Assert.NotNull(settingsBtn);
+            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings page did not open");
+            var navExternal = ByClass(s, "settings-nav-external");
+            Assert.NotNull(navExternal);
+            ClickAt(s, navExternal!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "external apps section did not open from navigation");
+
+            var nameInput = InputByClass(s, "settings-name-input");
+            var pathInput = InputByClass(s, "settings-path-input");
+            var argsInput = InputByClass(s, "settings-args-input");
+            Assert.NotNull(nameInput);
+            Assert.NotNull(pathInput);
+            Assert.NotNull(argsInput);
+            ClickAt(s, nameInput!.GetBoundingRect().Center);
+            s.Root.Input.DispatchTextInput("TestViewer");
+            Pump(s, 2);
+            ClickAt(s, pathInput!.GetBoundingRect().Center);
+            s.Root.Input.DispatchTextInput("notepad.exe");
+            Pump(s, 2);
+            ClickAt(s, argsInput!.GetBoundingRect().Center);
+            s.Root.Input.DispatchTextInput("--open {file}");
+            Pump(s, 2);
+            var addBtn = ByClass(s, "settings-action-add-app");
+            Assert.NotNull(addBtn);
+            ClickAt(s, addBtn!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Any(a => a.Name == "TestViewer" && a.ExecutablePath == "notepad.exe" && a.Arguments == "--open {file}")), "external app was not added from the settings form: " + store.ToastText.Value);
+            Assert.True(store.AddExternalApp("Second", "mspaint.exe", ""));
+            Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Count == initialApps.Length + 2 && ByClass(s, "app-list") is not null), "second external app missing from list");
+
+            var closeBtn = ByClass(s, "settings-back-btn");
+            Assert.NotNull(closeBtn);
+            ClickAt(s, closeBtn!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is null), "settings did not close");
+
+            var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
+            Assert.NotNull(tile);
+            ClickAt(s, tile!.GetBoundingRect().Center, PointerButtons.Right);
+            Assert.True(PumpUntil(s, () => ByClass(s, "context-menu") is not null), "context menu did not open");
+            var menu = ByClass(s, "context-menu")!;
+            Assert.Contains("用 TestViewer 打开", menu.TextContent);
+            Assert.Contains("用 Second 打开", menu.TextContent);
+            var entry = All(s, e => e.HasClass("ctx-item") && e.TextContent.Contains("用 TestViewer 打开")).FirstOrDefault();
+            Assert.NotNull(entry);
+            ClickAt(s, entry!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => launchedApp is { Name: "TestViewer" } && launchedFile == Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg")), "configured external app was not launched with the image path");
+            Assert.Null(ByClass(s, "context-menu"));
+            Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+        }
+        finally
+        {
+            ExternalAppBridge.LaunchOverride = null;
+            var now = store.ExternalApps.Peek().ToList();
+            for (int i = now.Count - 1; i >= 0; i--)
+            {
+                bool existed = initialApps.Any(a => a.Name == now[i].Name && a.ExecutablePath == now[i].ExecutablePath && a.Arguments == now[i].Arguments);
+                if (!existed) store.RemoveExternalApp(i);
+            }
+        }
+    }
+
+    [Fact]
+    public void External_apps_persist_and_argument_template_quotes_file_path()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string exe = Path.Combine(root, "fake-editor.exe");
+        File.WriteAllText(exe, "");
+        var store1 = new AppStore();
+        var store2 = new AppStore();
+        var store3 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(Path.Combine(root, "appdata"));
+            store1.ConfigureStorage(paths);
+            Assert.Empty(store1.ExternalApps.Peek());
+            Assert.True(store1.AddExternalApp("Fake Editor", exe, "--new-window \"{file}\""));
+            Assert.True(store1.AddExternalApp("Second Tool", exe, "-x {file}"));
+            Assert.Equal(2, store1.ExternalApps.Peek().Count);
+
+            store2.ConfigureStorage(paths);
+            Assert.Equal(2, store2.ExternalApps.Peek().Count);
+            var loaded = store2.ExternalApps.Peek()[0];
+            Assert.Equal("Fake Editor", loaded.Name);
+            Assert.Equal(exe, loaded.ExecutablePath);
+            Assert.Equal("--new-window \"{file}\"", loaded.Arguments);
+
+            string image = Path.Combine(root, "my image.png");
+            Assert.Equal("--new-window \"" + image + "\"", ExternalAppBridge.BuildArguments(loaded, image));
+            Assert.Equal("-x \"" + image + "\"", ExternalAppBridge.BuildArguments(store2.ExternalApps.Peek()[1], image));
+            Assert.Equal("\"" + image + "\"", ExternalAppBridge.BuildArguments(new ExternalApp("Plain", exe), image));
+            Assert.Equal("--flag \"" + image + "\"", ExternalAppBridge.BuildArguments(new ExternalApp("Flag", exe, "--flag"), image));
+
+            store2.RemoveExternalApp(0);
+            store3.ConfigureStorage(paths);
+            Assert.Single(store3.ExternalApps.Peek());
+            Assert.Equal("Second Tool", store3.ExternalApps.Peek()[0].Name);
+        }
+        finally
+        {
+            store1.Shutdown();
+            store2.Shutdown();
+            store3.Shutdown();
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 
     [Fact]

@@ -81,6 +81,11 @@ public sealed class PicasaShell : Component
     private void OnPlatformBackRequested()
     {
         if (!_mounted) return;
+        if (_store.SettingsOpen.Peek())
+        {
+            _store.CloseSettings();
+            return;
+        }
         if (_store.ContextMenu.Peek() is not null)
         {
             _rootRef.Current?.Focus();
@@ -112,11 +117,17 @@ public sealed class PicasaShell : Component
     {
         var screen = _store.Screen.Value;
         bool light = _store.IsLightTheme.Value;
+        bool settingsOpen = _store.SettingsOpen.Value;
         UseEffect(() =>
         {
             if (HostWindow is { } window) window.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
             return (Action?)null;
         }, light);
+        UseEffect(() =>
+        {
+            if (!settingsOpen && _rootRef.Current is { } appRoot) appRoot.Focus();
+            return (Action?)null;
+        }, settingsOpen);
         UseEffect(() =>
         {
             // Keep keyboard shortcuts working when the previous focus target was removed (e.g. returning from viewer).
@@ -142,6 +153,7 @@ public sealed class PicasaShell : Component
                 new ToastOverlay(),
                 new DragDropOverlay(),
                 new ContextMenuOverlay(),
+                new SettingsOverlay(),
             ],
         });
     }
@@ -152,6 +164,11 @@ public sealed class PicasaShell : Component
         if ((e.Button & PointerButtons.X1) == 0) return;
         e.PreventDefault();
         e.StopPropagation();
+        if (_store.SettingsOpen.Peek())
+        {
+            _store.CloseSettings();
+            return;
+        }
         if (_store.ContextMenu.Peek() is not null)
         {
             _rootRef.Current?.Focus();
@@ -219,6 +236,16 @@ public sealed class PicasaShell : Component
         if (e.IsComposing) return;
         bool inText = e.Target is InputElement;
         var screen = _store.Screen.Peek();
+
+        if (_store.SettingsOpen.Peek())
+        {
+            if (e.Key == "Escape")
+            {
+                _store.CloseSettings();
+                e.PreventDefault();
+            }
+            return;
+        }
 
         if (_store.ContextMenu.Peek() is not null)
         {

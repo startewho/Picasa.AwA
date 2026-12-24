@@ -28,11 +28,18 @@ public static class FormatCatalog
     private static readonly Dictionary<string, string> s_idToName = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> s_extToMime = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> s_allExt = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly FormatInfo[] s_formatsInfo;
+
+    /// <summary>Format family with its supported file extensions (used by the association settings page).</summary>
+    public sealed record FormatInfo(string Id, string Name, IReadOnlyList<string> Extensions);
 
     static FormatCatalog()
     {
-        foreach (var (id, name, exts, mimes) in s_formats)
+        var infos = new FormatInfo[s_formats.Length];
+        for (int i = 0; i < s_formats.Length; i++)
         {
+            var (id, name, exts, mimes) = s_formats[i];
+            infos[i] = new FormatInfo(id, name, exts);
             s_idToName[id] = name;
             foreach (var ext in exts)
             {
@@ -41,7 +48,10 @@ public static class FormatCatalog
             }
             foreach (var mime in mimes) s_extToMime[id] = s_extToMime.TryGetValue(id, out var old) ? old : mime;
         }
+        s_formatsInfo = infos;
     }
+
+    public static IReadOnlyList<FormatInfo> Formats => s_formatsInfo;
 
     public static IReadOnlyCollection<string> AllExtensions => s_allExt;
 

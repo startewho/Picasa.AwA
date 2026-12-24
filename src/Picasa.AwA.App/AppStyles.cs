@@ -1746,6 +1746,352 @@ internal static class AppStyles
             .empty-state {
                 padding: 22px;
             }
+
+            .settings-nav {
+                width: 200px;
+                padding: 0 8px 10px 8px;
+            }
+
+            .settings-main-head {
+                padding-left: 16px;
+            }
+
+            .settings-scroll-area {
+                padding: 14px;
+            }
+
+            .assoc-card {
+                width: 100%;
+            }
+        }
+
+        /* ------------------------------------------------ settings page (Arc components + layout) */
+
+        .settings-overlay {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 95;
+            display: flex;
+            flex-direction: row;
+            background-color: var(--app-bg);
+            color: var(--app-text);
+            animation: app-fade-in 160ms ease-out;
+        }
+
+        .settings-nav {
+            width: 240px;
+            flex-shrink: 0;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 0 12px 14px 12px;
+            background-color: var(--app-panel);
+            border-right: 1px solid var(--app-border);
+        }
+
+        .settings-nav-brand {
+            height: 64px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding-left: 8px;
+            padding-right: 8px;
+            margin-bottom: 8px;
+            border-bottom: 1px solid var(--app-border-soft);
+        }
+
+        .settings-brand-mark {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #4f8df7 0%, #7b5cf5 100%);
+            color: #ffffff;
+            box-shadow: 0 4px 14px rgba(79, 141, 247, 0.28);
+        }
+
+        .settings-brand-text {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+        }
+
+        .settings-brand-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--app-text-strong);
+        }
+
+        .settings-brand-sub {
+            font-size: 10px;
+            color: var(--app-text-dim);
+        }
+
+        .settings-nav-items {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .settings-nav-btn {
+            width: 100%;
+            justify-content: flex-start;
+            gap: 9px;
+            padding-left: 10px;
+            padding-right: 10px;
+        }
+
+        .settings-nav-btn .settings-nav-label {
+            flex: 1;
+            min-width: 0;
+            text-align: left;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .settings-nav-footer {
+            margin-top: auto;
+            padding-left: 2px;
+            padding-right: 2px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .settings-nav-hint {
+            padding-left: 8px;
+            padding-right: 8px;
+            font-size: 10px;
+            line-height: 1.45;
+            color: var(--app-text-dim);
+        }
+
+        .settings-main {
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            background-color: var(--app-bg);
+        }
+
+        .settings-main-head {
+            height: 64px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding-left: 24px;
+            padding-right: 8px;
+            background-color: var(--app-bg);
+            border-bottom: 1px solid var(--app-border-soft);
+        }
+
+        .settings-title-wrap {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .settings-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--app-text-strong);
+        }
+
+        .settings-subtitle {
+            font-size: 11px;
+            color: var(--app-text-muted);
+        }
+
+        .settings-scroll-area {
+            flex: 1;
+            min-height: 0;
+            padding: 20px 28px 36px 28px;
+        }
+
+        .settings-section {
+            width: 100%;
+            max-width: 920px;
+            margin-left: auto;
+            margin-right: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .settings-summary-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+
+        .assoc-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .assoc-card {
+            width: calc(50% - 5px);
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border-radius: 12px;
+            cursor: pointer;
+        }
+
+        .assoc-badge {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--app-chip-bg);
+            color: var(--app-text-2);
+        }
+
+        .assoc-card.active .assoc-badge {
+            background-color: var(--app-accent);
+            color: #ffffff;
+        }
+
+        .assoc-main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .assoc-name {
+            font-size: 13px;
+            font-weight: 650;
+            color: var(--app-text-strong);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .assoc-exts {
+            font-size: 11px;
+            color: var(--app-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .assoc-side {
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+        }
+
+        .assoc-switch {
+            pointer-events: none;
+        }
+
+        .settings-alert {
+            width: 100%;
+        }
+
+        .settings-form-fields {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .settings-path-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .settings-path-row .settings-path-input {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .app-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .app-row-card {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 10px;
+        }
+
+        .app-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--app-chip-bg);
+            color: var(--app-text-2);
+        }
+
+        .app-main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .app-name {
+            font-size: 13px;
+            font-weight: 650;
+            color: var(--app-text-strong);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .app-path {
+            font-size: 11px;
+            color: var(--app-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .settings-remove-btn {
+            flex-shrink: 0;
+        }
+
+        .settings-empty,
+        .settings-app-empty {
+            width: 100%;
         }
 
         /* ------------------------------------------------ motion */

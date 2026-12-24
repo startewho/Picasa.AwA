@@ -86,7 +86,7 @@
 - 新增 `.github/workflows/release.yml`：
   - 触发：`push` 标签 `v*`；`workflow_dispatch`（`version` 输入 + `publish_release` 开关，默认只产出 workflow artifacts，不创建 Release）。
   - `desktop-nativeaot` 矩阵：`win-x64` 与 `win-arm64`（windows-latest）。
-    - `win-x64`：.NET 10+11 → 运行 40 个测试 → `dotnet publish -c Release -r win-x64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-x64-nativeaot.zip`。
+    - `win-x64`：.NET 10+11 → 运行 43 个测试 → `dotnet publish -c Release -r win-x64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-x64-nativeaot.zip`。
     - `win-arm64`：检测 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`，缺失时调用 Visual Studio Installer 静默补装，再 `dotnet publish -c Release -r win-arm64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   - `android-nativeaot` 矩阵：`android-arm64` 与 `android-x64`（windows-latest，独立并行）。.NET 10+11 + Temurin JDK 21 + `dotnet workload install android` → `dotnet publish -c Release -f net11.0-android -r <rid> -p:AndroidPackageFormat=apk`；支持通过 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 注入发布签名，否则默认调试签名；分别生成 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`。
   - `release`（ubuntu-latest，`contents: write`）：下载全部 artifact，生成 `SHA256SUMS.txt`，`softprops/action-gh-release@v2` 创建 Release（`tag_name` 统一规范为 `v<version>`），Release 说明列出 4 个架构包与签名/HEVC 提示。
@@ -149,7 +149,7 @@
   - `Assets.xcassets/AppIcon.appiconset` 由 `assets/app-icon-1024.png` 缩放生成 20/29/40/58/60/76/80/87/120/152/167/180/1024 多尺寸 PNG 与 `Contents.json`；图标扁平化到品牌渐变底色上避免透明圆角。
   - Release 使用 `.NET iOS` 官方 Release AOT（Mono full AOT，iOS 平台本身的 AOT 路径；并非 CoreCLR NativeAOT）。CI 用 `EnableCodeSigning=false` 构建 `iossimulator-arm64` `.app` 做编译/资源验证，并发布未签名 `ios-arm64` 设备 `.app`；`tools/ci/package-ios.sh` 用 `ditto` 生成 `Payload/*.app` 后 `zip` 为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。未包含 Apple 证书/描述文件，真机安装需自行签名或侧载。
 - **Release 工作流**（`.github/workflows/release.yml`，当前状态）：仅保留 `desktop-nativeaot`（Windows win-x64/win-arm64）、`desktop-nativeaot-linux`（linux-x64/linux-arm64）、`android-nativeaot`（android-arm64/android-x64）、`browser-wasm`；`desktop-nativeaot-macos` 与 `ios` job 已移除，`release` job 依赖这 4 个构建 job。Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟。
-- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 40 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
+- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 43 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
 - **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`tools/browser-smoke.mjs`（Edge headless）通过；Linux NativeAOT 链接与运行由 CI runner 验证；macOS/iOS 不再作为发布目标。
 
 ---
@@ -204,7 +204,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Desktop    AwAUI.Desktop.App 入口，可 NativeAOT 发布
 ├─ src/Picasa.AwA.Android    AwAUI.Android.App 入口（MainActivity : AwAUIActivity）
 ├─ src/Picasa.AwA.Browser    AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 静态壳/字体
-├─ tests/Picasa.AwA.Tests    xUnit：Core / Imaging / 无头 UI 集成（40 个测试）
+├─ tests/Picasa.AwA.Tests    xUnit：Core / Imaging / 无头 UI 集成（43 个测试）
 └─ tools/Picasa.AwA.Preview  无头软件渲染截图 + 测试素材生成工具
 ```
 
@@ -850,7 +850,7 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **幻灯片（`SlideshowOverlay` + `TickSlideshow`）**：`AppStore.IsSlideshowActive/IsSlideshowPaused/SlideshowIntervalSeconds`；`PicasaShell` 的 8ms 时钟泵在 UI 线程调用 `TickSlideshow(clock.Now)`，图片 `Loading` 时暂停计时、就绪后按间隔循环推进；支持 2/3/5/10 秒循环切换、暂停/继续、上一张/下一张（手动切换重置计时）。播放时 `ViewerTopBar`/`ViewerStatusBar`/`InfoPanel`/`Filmstrip` 隐藏（`ViewerStage` 保持挂载避免重新解码），底部悬浮控制条提供全部操作；`Esc` 退出、`Space` 暂停。
 - **拖放打开**：`.picasa-app` 根节点注册 `OnDragEnter/Over/Leave/Drop`，`CanAcceptDrop` 兼容桌面文件列表、`file://` URI、路径文本与浏览器格式-only 事件；`DragDropOverlay` 显示投放提示。`HandleDropCore` 同步解析本地路径（文件夹→`LoadFolderAsync`，文件→`LoadItemsAsync(..., enterFirst 单张)`），无路径 `StorageFile` 走 `CreatePickedItemAsync`；浏览器目录拖放由 `picasa-browser.js` window capture 监听 `webkitGetAsEntry` 递归遍历，`BrowserFileBridge.TakeDroppedAsync` 取回文件记录（`\u0001` 表示空目录，文件夹加载后自动打开第一张图片；普通图片文件仍由 AwAUI 拖放管线处理，单张进入查看器）。
 - **双指捏合与惯性平移（`ViewerStage` + `StageController`）**：`DrawingSurface` 挂载 `PinchGestureRecognizer` 并处理 `OnPinch`/`OnSmartMagnify`；触摸双指或平台触控板捏合（macOS/iOS/Wayland/Browser ctrl+wheel）统一进入 `StageController.Pinch`，按累计 `PinchEvent.Scale` 计算相对上一帧的倍率（AwAUI 的 `DeltaScale` 是累计缩放的加性差，多步捏合必须用累计值比例才能精确）以焦点为锚缩放，并用双指焦点位移做双指平移；多指针时取消单指拖拽会话。单指/鼠标拖拽记录 120ms 样本窗口并平滑估算速度，松手超过 140 px/s 启动帧循环惯性（时间常数 280ms、24 px/s 停止阈值、边界处对应轴速度归零、最大 6000 px/s）；新的指针/滚轮/适应/缩放/切图都会取消惯性。`SmartMagnify` 在焦点切换适应/100%。
-- **测试**：新增 `FeatureTests` 16 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；触摸左右滑动切换上一张/下一张；单击缩略图直接浏览与文件夹自动打开首图；胶片带触摸惯性滑动；切图动画滑入淡出与旧图释放；打开图片不闪现缩略图占位；桌面鼠标后退键返回图库；查看器左右两侧竖向区域点击切换；Unix 回收站）。总计 40 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
+- **测试**：新增 `FeatureTests` 19 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；触摸左右滑动切换上一张/下一张；单击缩略图直接浏览与文件夹自动打开首图；胶片带触摸惯性滑动；切图动画滑入淡出与旧图释放；打开图片不闪现缩略图占位；桌面鼠标后退键返回图库；查看器左右两侧竖向区域点击切换；设置页 Windows 文件关联开关；设置页添加外部程序并从右键菜单打开；外部程序配置持久化与参数模板引号处理；Unix 回收站）。总计 43 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
 
 ---
 
@@ -884,3 +884,19 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 
 - **鼠标后退键**：`PicasaShell` 根容器监听 `OnPointerDown`，识别 `PointerButtons.X1`（Windows WM_XBUTTON 映射，AwAUI.Win32 已解析 XBUTTON/X1/X2）并阻止默认/冒泡。按层级处理：右键菜单打开时关闭菜单；幻灯片播放时退出幻灯片；查看器中调用 `AppStore.GoLibrary()` 返回图库；图库中若有移动侧栏抽屉则关闭。不影响 X2 前进键与其他鼠标操作。
 - **查看器侧边整条竖向点击区**：保留中央 `.stage-nav` 箭头按钮，同时在 `ViewerStage` 的 `DrawingSurface` 鼠标/笔输入中追踪按下位置与位移：仅当左键单击位移 ≤5px 且落点在舞台左右两侧区域（宽度 `clamp(视口宽 × 0.18, 72px, 240px)`、高度覆盖整个舞台）时调用 `Previous()`/`Next()`；半透明箭头覆盖层之外的整条左右区域都可点击。从侧边区域按下拖拽会照常平移，按住后移动不会误触发切换；侧边双击只切换图片、不同时切换适应/100%。触摸设备仍使用原有左右滑动与箭头按钮逻辑。
+
+---
+
+## 18. v0.13 Windows 设置页：文件关联与“用其他软件打开”
+
+- **设置页入口与覆盖层**：`AppStore.SettingsOpen` / `OpenSettings` / `CloseSettings`；`SettingsOverlay` 作为根节点最后一个全窗口固定覆盖层（`z-index:95`），因此从查看器打开设置不会卸载 `ViewerBody` / 舞台位图或丢失当前图片与幻灯片状态。图库顶栏（桌面组）与查看器顶栏均增加齿轮 `ArcIcons.Settings` 按钮；`Esc`、返回按钮、平台返回键（Android）和鼠标后退键 X1 均先关闭设置页；关闭时 `PicasaShell` 重新聚焦根节点恢复快捷键。设置页采用左右结构并全部由 **AwA.Arc 组件**组合设计（纯 C# `Build()`，不改用 `.awaui`/标记）：左侧 `.settings-nav`（品牌标记；导航使用 Arc `Button` 的 `Secondary/Ghost` 变体、`ArcIcons` 图标、Arc `Badge` 数量徽标；底部 Arc Ghost 返回 `Button` 与提示），右侧 `.settings-main`（`settings-main-head` 作为可拖动标题区并保留 `WindowControls`，下方 Arc `ScrollArea` 显示当前分区内容）；通过本地 `State<string> _section` 在分区间切换。卡片、按钮、输入与提示均使用 Arc `Card/CardHeader/CardTitle/CardDescription/CardContent/CardFooter`、`ActionButton`、`Button`、`Badge`、`Switch`、`Input`、`Field`、`Alert`、`EmptyState`。
+- **Windows 文件关联**：`WindowsFileAssociations` 直接以 Win32 P/Invoke（`advapi32.dll` 的 `RegCreateKeyExW` / `RegOpenKeyExW` / `RegSetValueExW` / `RegQueryValueExW` / `RegDeleteValueW` / `RegCloseKey` 与 `shell32.dll` 的 `SHChangeNotify`）写入当前用户 `HKCU`（无需管理员权限），不引入额外 NuGet 依赖：
+  - `Software\Classes\PicasaAwA.Image`：默认描述、“Picasa.AwA 图片”、`DefaultIcon = "<exe>",0`、`shell\open\command = "<exe>" "%1"`；
+  - 每个支持扩展名（来自 `FormatCatalog.AllExtensions`，共 35 个）：写入 `HKCU\Software\Classes\.ext` 默认值 `PicasaAwA.Image`、`.ext\OpenWithProgids\PicasaAwA.Image` 与 `Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ext\OpenWithProgids`；
+  - 注册应用能力：`Software\RegisteredApplications\Picasa.AwA = Software\Picasa.AwA\Capabilities`，`Capabilities\{ApplicationName,ApplicationDescription,ApplicationIcon}` 与 `Capabilities\FileAssociations\.ext = PicasaAwA.Image`；
+  - 取消关联时仅在 `.ext` 默认值为本应用 ProgID 时删除默认值，并移除 `OpenWithProgids` 与 `FileAssociations` 条目；每次变更调用 `SHChangeNotify(SHCNE_ASSOCCHANGED)` 刷新资源管理器；
+  - `FormatCatalog.Formats`（`FormatInfo(Id, Name, Extensions)`）为设置页提供按格式分组的元数据；右侧关联区为一个 Arc `Card`：`CardHeader/CardTitle/CardDescription` 说明，`CardContent` 内顶部为状态汇总条（Arc `Badge` 显示已关联扩展名计数 + Arc `ActionButton`（`Primary/Secondary/Ghost`）提供全部关联/取消全部/系统默认应用），下方为双列格式卡片网格（Arc `Card { Interactive = true }`，按 JPEG / PNG / WebP / GIF / TIFF / BMP / ICO / CUR / QOI / Netpbm / JPEG 2000 / JBIG2 / HEIC / AVIF 分组，显示格式名、扩展名列表、Arc `Badge` 状态（Accent/Warning/Outline）与 Arc `Switch`（由卡片统一点击切换，开关本身 `pointer-events:none` 防止双触发），点击卡片调用 `AppStore.ToggleFormatAssociation(formatName, extensions)` 整组切换；`.assoc-card.active` 高亮）。底部 Windows `UserChoice` 提示使用 Arc `Alert { Tone = AlertTone.Warning }`。非 Windows 平台使用 Arc `EmptyState` 显示降级提示；`FileAssociationBridge` 支持测试替换 `SupportedOverride/QueryOverride/SetOverride/OpenDefaultAppsOverride`，测试不触碰真实注册表。
+- **外部程序配置与持久化**：`ExternalApp(Name, ExecutablePath, Arguments)` 列表保存在 `AppStore.ExternalApps`；`AddExternalApp` 校验路径、支持省略名称自动取文件名并 Toast 反馈；`RemoveExternalApp` 删除；均写入 `lists.txt` 的 `EXTAPP\t<base64 name>\t<base64 exe>\t<base64 args>` 行（`SaveLists` 同时保留 THEME/FAV/REC）。设置页表单使用 Arc `Field` + Arc `Input`（Outline，受控 `OnInput` + 本地 `State`，含字段辅助说明），Arc `Button` 提供“浏览…”调用 `Platform.Files.PickFilesAsync` 选择可执行文件（Windows 过滤 `*.exe/*.bat/*.cmd`），Arc `ActionButton` “添加外部程序”成功后清空表单；已配置列表用 Arc `Card` 行显示名称、路径+参数和 Arc Ghost 删除 `Button`；空列表用 Arc `EmptyState`，底部说明用 Arc `Alert { Tone = AlertTone.Neutral }`。
+- **右键菜单“用 … 打开”**：`ContextMenuOverlay` 对含本地 `FilePath` 的图片项（图库缩略图、胶片带、查看器舞台/背景使用当前项）追加外部程序分组：每个已配置程序生成 `用 <Name> 打开` 菜单项（`data-action="open-with-i"`），点击调用 `AppStore.OpenWithExternalApp`；未配置任何程序时显示 `用其他软件打开…` 菜单项，点击直达设置页。无本地路径的项（浏览器/SAF 无路径项）不显示该分组。
+- **安全启动外部程序**：`ExternalAppBridge.Launch`（测试可替换 `LaunchOverride`）仅在桌面平台调用 `Process.Start`（`UseShellExecute=true`），检查图片文件存在与程序路径；`BuildArguments` 将模板中的 `{file}`（大小写不敏感）替换为带引号图片路径，若占位符本身被双引号包裹则去掉外层引号避免双重引用；模板不含 `{file}` 时在末尾追加带引号路径；未配置参数时仅传入带引号图片路径；`%VAR%` 环境变量在启动前展开。`LaunchOverride` 及 `TempSettingsAppPaths` 使无头测试无需真实启动进程或读写真实配置目录。
+- **测试**：新增 3 项（设置页文件关联单格式/全部/取消/打开默认应用设置桥接与 Esc 关闭；设置页表单添加外部程序、列表显示多个程序、右键菜单逐项点击并断言传入图片路径；外部程序配置在独立临时 `AppPaths` 下持久化/重载/删除及参数模板引号测试），总计 43 项通过。

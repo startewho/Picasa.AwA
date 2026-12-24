@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AwA.Arc;
@@ -60,6 +61,11 @@ public sealed class AppStore
     public State<bool> IsLightTheme { get; } = new(false);
     public State<bool> IsDragOver { get; } = new(false);
     public State<ContextMenuRequest?> ContextMenu { get; } = new((ContextMenuRequest?)null);
+
+    // ---- settings (Windows file associations + external "open with" apps)
+    public State<bool> SettingsOpen { get; } = new(false);
+    public State<IReadOnlyList<ExternalApp>> ExternalApps { get; } = new(Array.Empty<ExternalApp>());
+    public State<IReadOnlyList<string>> AssociatedExtensions { get; } = new(Array.Empty<string>());
 
     // ---- library view state
     public State<string> SearchQuery { get; } = new("");
@@ -149,16 +155,36 @@ public sealed class AppStore
         if (_listsPath is null || !File.Exists(_listsPath)) return;
         var fav = new List<string>();
         var rec = new List<string>();
+        var apps = new List<ExternalApp>();
         bool? light = null;
         foreach (var raw in File.ReadAllLines(_listsPath))
         {
             if (raw.StartsWith("FAV\t", StringComparison.Ordinal)) fav.Add(raw[4..]);
             else if (raw.StartsWith("REC\t", StringComparison.Ordinal)) rec.Add(raw[4..]);
+            else if (raw.StartsWith("EXTAPP\t", StringComparison.Ordinal))
+            {
+                string[] parts = raw.Split('\t');
+                if (parts.Length >= 4)
+                {
+                    string? name = DecodeListField(parts[1]);
+                    string? exe = DecodeListField(parts[2]);
+                    string? args = DecodeListField(parts[3]);
+                    if (exe is not null && args is not null && !string.IsNullOrWhiteSpace(exe))
+                    {
+                        if (string.IsNullOrWhiteSpace(name))
+                        {
+                            try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = "外部程序"; }
+                        }
+                        apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? "外部程序" : name!, exe, args));
+                    }
+                }
+            }
             else if (raw == "THEME\tlight") light = true;
             else if (raw == "THEME\tdark") light = false;
         }
         Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
+        ExternalApps.Value = apps.ToArray();
         if (light is { } saved) IsLightTheme.Value = saved;
     }
 
@@ -170,12 +196,23 @@ public sealed class AppStore
             var lines = new List<string> { IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark" };
             foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
             foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
+            foreach (var app in ExternalApps.Peek())
+                lines.Add("EXTAPP\t" + EncodeListField(app.Name) + "\t" + EncodeListField(app.ExecutablePath) + "\t" + EncodeListField(app.Arguments));
             var tmp = _listsPath + ".tmp";
             File.WriteAllLines(tmp, lines);
             if (File.Exists(_listsPath)) File.Delete(_listsPath);
             File.Move(tmp, _listsPath);
         }
         catch { /* persistence is best-effort */ }
+    }
+
+    private static string EncodeListField(string? value) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(value ?? ""));
+
+    private static string? DecodeListField(string value)
+    {
+        try { return Encoding.UTF8.GetString(Convert.FromBase64String(value)); }
+        catch { return null; }
     }
 
     public void Toast(string message)
@@ -610,6 +647,194 @@ public sealed class AppStore
     {
         CancelScan();
         ResetForLibrary();
+    }
+
+    // ------------------------------------------------------------------ settings / external apps / file associations
+
+    public void OpenSettings()
+    {
+        CloseContextMenu();
+        RefreshFileAssociations();
+        SettingsOpen.Value = true;
+    }
+
+    public void CloseSettings()
+    {
+        if (SettingsOpen.Peek()) SettingsOpen.Value = false;
+    }
+
+    public void RefreshFileAssociations()
+    {
+        if (!FileAssociationBridge.IsSupported)
+        {
+            AssociatedExtensions.Value = Array.Empty<string>();
+            return;
+        }
+        try
+        {
+            var list = new List<string>();
+            foreach (var raw in FileAssociationBridge.GetAssociated())
+            {
+                string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
+                if (ext.Length == 0 || !FormatCatalog.IsKnownExtension(ext)) continue;
+                if (!list.Contains(ext, StringComparer.OrdinalIgnoreCase)) list.Add(ext);
+            }
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            AssociatedExtensions.Value = list.ToArray();
+        }
+        catch
+        {
+            AssociatedExtensions.Value = Array.Empty<string>();
+        }
+    }
+
+    public bool IsExtensionAssociated(string extension)
+    {
+        string ext = extension.Trim().TrimStart('.');
+        foreach (var item in AssociatedExtensions.Peek())
+            if (string.Equals(item, ext, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    public void ToggleFileAssociation(string extension)
+    {
+        if (!FileAssociationBridge.IsSupported)
+        {
+            Toast("文件关联仅支持 Windows 桌面版");
+            return;
+        }
+        string ext = extension.Trim().TrimStart('.').ToLowerInvariant();
+        if (!FormatCatalog.IsKnownExtension(ext)) return;
+        bool on = IsExtensionAssociated(ext);
+        string? error = FileAssociationBridge.SetAssociated(ext, !on);
+        if (!string.IsNullOrEmpty(error))
+        {
+            Toast("设置文件关联失败：" + Short(error, 70));
+            return;
+        }
+        RefreshFileAssociations();
+        Toast(!on ? $"已关联 .{ext}（双击即可用 Picasa.AwA 打开）" : $"已取消关联 .{ext}");
+    }
+
+    public void ToggleFormatAssociation(string formatName, IReadOnlyList<string> extensions)
+    {
+        if (!FileAssociationBridge.IsSupported)
+        {
+            Toast("文件关联仅支持 Windows 桌面版");
+            return;
+        }
+        if (extensions.Count == 0) return;
+        bool allOn = true;
+        foreach (string raw in extensions)
+        {
+            string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
+            if (ext.Length == 0 || !IsExtensionAssociated(ext)) { allOn = false; break; }
+        }
+        bool target = !allOn;
+        int failures = 0;
+        string? firstError = null;
+        int changed = 0;
+        foreach (string raw in extensions)
+        {
+            string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
+            if (ext.Length == 0 || !FormatCatalog.IsKnownExtension(ext)) continue;
+            string? error = FileAssociationBridge.SetAssociated(ext, target);
+            if (!string.IsNullOrEmpty(error))
+            {
+                failures++;
+                firstError ??= error;
+            }
+            else changed++;
+        }
+        RefreshFileAssociations();
+        if (failures > 0) Toast($"设置 {formatName} 关联失败：{Short(firstError ?? "", 60)}");
+        else if (changed > 0) Toast(target ? $"已关联 {formatName} 格式（{changed} 个扩展名）" : $"已取消关联 {formatName} 格式");
+    }
+
+    public void SetAllFileAssociations(bool associate)
+    {
+        if (!FileAssociationBridge.IsSupported)
+        {
+            Toast("文件关联仅支持 Windows 桌面版");
+            return;
+        }
+        int failures = 0;
+        string? firstError = null;
+        foreach (var raw in FormatCatalog.AllExtensions)
+        {
+            string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
+            if (ext.Length == 0) continue;
+            string? error = FileAssociationBridge.SetAssociated(ext, associate);
+            if (!string.IsNullOrEmpty(error))
+            {
+                failures++;
+                firstError ??= error;
+            }
+        }
+        RefreshFileAssociations();
+        if (failures > 0)
+            Toast($"部分格式关联失败（{failures} 个）：" + Short(firstError ?? "", 60));
+        else
+            Toast(associate ? $"已关联全部 {AssociatedExtensions.Peek().Count} 种图片格式" : "已取消全部图片格式关联");
+    }
+
+    public void OpenDefaultAppsSettings()
+    {
+        string? error = FileAssociationBridge.OpenDefaultApps();
+        if (!string.IsNullOrEmpty(error)) Toast("无法打开系统默认应用设置：" + Short(error, 60));
+    }
+
+    public bool AddExternalApp(string? name, string? executable, string? arguments)
+    {
+        string exe = (executable ?? "").Trim().Trim('"');
+        if (exe.Length == 0)
+        {
+            Toast("请填写外部程序路径");
+            return false;
+        }
+        try { exe = Environment.ExpandEnvironmentVariables(exe); }
+        catch { }
+        if ((Path.IsPathRooted(exe) || exe.Contains('/') || exe.Contains('\\')) && !File.Exists(exe))
+        {
+            Toast("找不到外部程序：" + Short(exe, 60));
+            return false;
+        }
+        string appName = (name ?? "").Trim();
+        if (appName.Length == 0)
+        {
+            try { appName = Path.GetFileNameWithoutExtension(exe); } catch { appName = ""; }
+        }
+        if (appName.Length == 0) appName = "外部程序";
+        string args = (arguments ?? "").Trim();
+        var list = new List<ExternalApp>(ExternalApps.Peek()) { new(appName, exe, args) };
+        ExternalApps.Value = list.ToArray();
+        SaveLists();
+        Toast($"已添加外部程序：{Short(appName, 30)}");
+        return true;
+    }
+
+    public void RemoveExternalApp(int index)
+    {
+        var list = new List<ExternalApp>(ExternalApps.Peek());
+        if (index < 0 || index >= list.Count) return;
+        var removed = list[index];
+        list.RemoveAt(index);
+        ExternalApps.Value = list.ToArray();
+        SaveLists();
+        Toast($"已移除外部程序：{Short(removed.Name, 30)}");
+    }
+
+    public void OpenWithExternalApp(ExternalApp app, MediaItem? item = null)
+    {
+        item ??= ActiveItem();
+        if (item is null) return;
+        if (string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
+        {
+            Toast("这张图片没有本地文件路径，无法用外部程序打开");
+            return;
+        }
+        string? error = ExternalAppBridge.Launch(app, item.FilePath);
+        if (!string.IsNullOrEmpty(error)) Toast(error);
     }
 
     // ------------------------------------------------------------------ pickers / Android SAF

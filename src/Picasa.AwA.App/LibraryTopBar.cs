@@ -80,6 +80,7 @@ internal sealed class LibraryTopBar : Component
                     Children =
                     [
                         Ui.IconButton(ArcIcons.FileImage, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
+                        Ui.IconButton(ArcIcons.Settings, "设置", e => store.OpenSettings(), size: "18px"),
                     ],
                 },
                 new WindowControls(),

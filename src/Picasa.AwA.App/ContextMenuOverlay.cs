@@ -6,6 +6,7 @@ using AwAUI;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Picasa.AwA.Core;
 
 namespace Picasa.AwA.App;
 
@@ -25,6 +26,30 @@ internal sealed class ContextMenuOverlay : Component
 
     private static MenuSpec Separator() => new("", null, null, "-", null);
 
+    private static void AppendExternalAppItems(
+        List<MenuSpec> items,
+        AppStore store,
+        MediaItem item,
+        IReadOnlyList<ExternalApp> apps)
+    {
+        items.Add(Separator());
+        if (apps.Count == 0)
+        {
+            items.Add(new("用其他软件打开…", ArcIcons.ExternalLink, null, "open-with-settings", store.OpenSettings));
+            return;
+        }
+        for (int i = 0; i < apps.Count; i++)
+        {
+            var app = apps[i];
+            items.Add(new(
+                $"用 {app.Name} 打开",
+                ArcIcons.ExternalLink,
+                null,
+                "open-with-" + i.ToString(CultureInfo.InvariantCulture),
+                () => store.OpenWithExternalApp(app, item)));
+        }
+    }
+
     protected override Node Build()
     {
         var store = Use<AppStore>();
@@ -36,6 +61,7 @@ internal sealed class ContextMenuOverlay : Component
         bool viewer = store.Screen.Value == AppScreen.Viewer;
         bool slideshow = store.IsSlideshowActive.Value;
         var item = request.Item;
+        var externalApps = store.ExternalApps.Value;
 
         if (request.Kind == ContextMenuKind.Item && item is not null)
         {
@@ -60,6 +86,8 @@ internal sealed class ContextMenuOverlay : Component
             }
             bool fav = store.IsFavorite(item);
             items.Add(new(fav ? "取消收藏" : "收藏", ArcIcons.Heart, null, "favorite", () => store.ToggleFavorite(item)));
+            if (!string.IsNullOrWhiteSpace(item.FilePath))
+                AppendExternalAppItems(items, store, item, externalApps);
             items.Add(Separator());
             bool canRecycle = store.CanRecycleItem(item);
             items.Add(new(canRecycle ? "移到回收站" : "从列表移除", ArcIcons.Trash2, "Delete", "delete", () => store.DeleteItem(item), Danger: true));
@@ -79,6 +107,9 @@ internal sealed class ContextMenuOverlay : Component
             }
             items.Add(new("打开文件夹…", ArcIcons.FolderOpen, "Ctrl+O", "open-folder", () => _ = store.OpenFolderPickerAsync(platform)));
             items.Add(new("选择图片…", ArcIcons.FileImage, null, "open-files", () => _ = store.OpenFilesPickerAsync(platform)));
+            var activeItem = store.ActiveItem();
+            if (activeItem is not null && !string.IsNullOrWhiteSpace(activeItem.FilePath))
+                AppendExternalAppItems(items, store, activeItem, externalApps);
         }
         else
         {
