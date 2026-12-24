@@ -48,7 +48,7 @@ internal sealed class EmptyLibraryState : Component
         foreach (var q in quick)
         {
             var path = q.Path;
-            quickNodes.Add(Ui.ChipButton(q.Label, ArcIcons.FolderOpen, e => { _ = store.LoadFolderAsync(path); }, "打开 " + path));
+            quickNodes.Add(Ui.ChipButton(q.Label, ArcIcons.FolderOpen, e => { _ = store.LoadFolderAsync(path, enterFirst: true); }, "打开 " + path));
         }
 
         var actions = new NodeList();

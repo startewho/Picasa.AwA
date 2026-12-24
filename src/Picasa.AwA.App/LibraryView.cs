@@ -20,7 +20,6 @@ internal sealed class LibraryView : Component
             [
                 new LibrarySubBar(),
                 new LibraryGrid(),
-                new SelectionBar(),
             ]);
 
         return new Fragment(
@@ -95,31 +94,3 @@ internal sealed class LibrarySubBar : Component
     }
 }
 
-internal sealed class SelectionBar : Component
-{
-    protected override Node Build()
-    {
-        var store = Use<AppStore>();
-        var id = store.SelectedId.Value;
-        var entries = store.Entries.Value;
-        int index = -1;
-        MediaEntry? selected = null;
-        for (int i = 0; i < entries.Count; i++)
-        {
-            if (entries[i].Item.Id == id) { index = i; selected = entries[i]; break; }
-        }
-        if (selected is null || index < 0) return new Fragment();
-
-        return new Div
-        {
-            Class = "selection-bar",
-            Children =
-            [
-                new Text("已选择：" + selected.Item.Name) { Class = "selection-name" },
-                Ui.TextButton("幻灯片", ArcIcons.Play, _ => store.StartSlideshowFrom(selected.Item), "soft small", tooltip: "从这张图片开始播放幻灯片（F5）"),
-                Ui.TextButton("查看", ArcIcons.Expand, _ => store.EnterViewer(index), "accent small"),
-                Ui.TextButton("取消", ArcIcons.X, _ => store.SelectedId.Value = "", "ghost small", extraClass: "desktop-only"),
-            ],
-        };
-    }
-}

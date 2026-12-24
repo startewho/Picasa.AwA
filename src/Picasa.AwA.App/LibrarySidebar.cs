@@ -30,7 +30,7 @@ internal sealed class LibrarySidebar : Component
             SideItem(ArcIcons.Heart, "收藏", favCount > 0 ? favCount.ToString() : "", source == LibrarySource.Favorites, () => _ = store.ShowFavoritesAsync()),
             SideItem(ArcIcons.Folder, "当前文件夹", source == LibrarySource.Folder && count > 0 ? count.ToString() : "", source == LibrarySource.Folder, () =>
             {
-                if (folderPath is { Length: > 0 } p) _ = store.LoadFolderAsync(p);
+                if (folderPath is { Length: > 0 } p) _ = store.LoadFolderAsync(p, enterFirst: true);
             }),
         };
 
@@ -42,7 +42,7 @@ internal sealed class LibrarySidebar : Component
             {
                 var path = q.Path;
                 bool active = source == LibrarySource.Folder && folderPath is not null && string.Equals(folderPath, path, StringComparison.OrdinalIgnoreCase);
-                children.Add(SideItem(ArcIcons.FolderOpen, q.Label, "", active, () => _ = store.LoadFolderAsync(path)));
+                children.Add(SideItem(ArcIcons.FolderOpen, q.Label, "", active, () => _ = store.LoadFolderAsync(path, enterFirst: true)));
             }
         }
 

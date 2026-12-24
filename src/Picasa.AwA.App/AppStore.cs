@@ -336,7 +336,7 @@ public sealed class AppStore
         Stage.SetEmpty();
     }
 
-    public async Task LoadFolderAsync(string path)
+    public async Task LoadFolderAsync(string path, bool enterFirst = false)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         CancelScan();
@@ -375,8 +375,11 @@ public sealed class AppStore
                 Entries.Value = sorted;
                 IsBusy.Value = false;
                 StatusText.Value = Entries.Peek().Count == 0 ? "这个文件夹里没有可查看的图片" : "";
-                if (sorted.Count > 0 && autoOpen >= 0)
-                    EnterViewer(Math.Clamp(autoOpen, 0, sorted.Count - 1));
+                if (sorted.Count > 0)
+                {
+                    if (autoOpen >= 0) EnterViewer(Math.Clamp(autoOpen, 0, sorted.Count - 1));
+                    else if (enterFirst) EnterViewer(0);
+                }
             });
         }
         catch (OperationCanceledException) { }
@@ -631,7 +634,7 @@ public sealed class AppStore
             if (picked is null) return;
             var folderTitle = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
             var items = BuildBrowserItems(picked, folderTitle);
-            Post(() => _ = LoadItemsAsync(items, LibrarySource.Folder, folderTitle, null, false));
+            Post(() => _ = LoadItemsAsync(items, LibrarySource.Folder, folderTitle, null, enterFirst: true));
         }
         catch (Exception ex)
         {
@@ -690,7 +693,7 @@ public sealed class AppStore
                 var path = folder.Path;
                 if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
                 {
-                    Post(() => _ = LoadFolderAsync(path));
+                    Post(() => _ = LoadFolderAsync(path, enterFirst: true));
                     return;
                 }
                 // SAF tree folder (Android): enumerate through the platform storage abstraction.
@@ -702,7 +705,7 @@ public sealed class AppStore
                     if (!FormatCatalog.IsKnownExtension(ext)) continue;
                     picked.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
                 }
-                Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name, null, false));
+                Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name, null, enterFirst: true));
                 return;
             }
             if (result.Status == PickerStatus.Unsupported)
@@ -1507,7 +1510,7 @@ public sealed class AppStore
         string title = string.IsNullOrWhiteSpace(pick.FolderName) ? "拖放" : pick.FolderName;
         var items = BuildBrowserItems(pick, title);
         if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
-        _ = LoadItemsAsync(items, LibrarySource.Folder, title, null, enterFirst: false);
+        _ = LoadItemsAsync(items, LibrarySource.Folder, title, null, enterFirst: true);
     }
 
     private void HandleDropCore(DataTransfer data)
@@ -1541,7 +1544,7 @@ public sealed class AppStore
         }
         if (folders.Count > 0)
         {
-            _ = LoadFolderAsync(folders[0]);
+            _ = LoadFolderAsync(folders[0], enterFirst: true);
             return;
         }
         if (files.Count > 0)

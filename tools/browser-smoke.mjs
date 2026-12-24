@@ -113,6 +113,27 @@ try {
   const chooser = await chooserPromise;
   await chooser.setFiles(album);
 
+  // Selecting a folder now opens the first image in the viewer automatically; return to the grid to check the folder contents.
+  const viewerDeadline = Date.now() + 20000;
+  let viewerOpened = false;
+  while (Date.now() < viewerDeadline) {
+    const text = (await labels()).join('\n');
+    if (text.includes('返回图库')) {
+      viewerOpened = true;
+      break;
+    }
+    await page.waitForTimeout(400);
+  }
+  if (!viewerOpened) {
+    console.error('Folder picker did not auto-open the viewer. Visible labels:\n' + (await labels()).join('\n'));
+    exitCode = 1;
+  } else {
+    const back = page.locator('[role=button][aria-label="返回图库"]').first();
+    const backBox = await back.boundingBox();
+    if (!backBox) throw new Error('Back to library button not found');
+    await page.mouse.click(backBox.x + backBox.width / 2, backBox.y + backBox.height / 2);
+  }
+
   const deadline = Date.now() + 20000;
   let loaded = false;
   while (Date.now() < deadline) {

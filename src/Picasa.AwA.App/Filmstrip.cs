@@ -53,6 +53,19 @@ internal sealed class Filmstrip : Component
     private int _lastLoadFirst = -1;
     private int _lastLoadLast = -2;
 
+    private struct ScrollSample
+    {
+        public TimeSpan Time;
+        public double X;
+        public ScrollSample(TimeSpan time, double x) { Time = time; X = x; }
+    }
+    private readonly List<ScrollSample> _samples = new();
+    private bool _flinging;
+    private IDisposable? _flingFrame;
+    private int _flingGen;
+    private TimeSpan _lastFlingTick = TimeSpan.MinValue;
+    private double _flingVelocity;
+
     public Filmstrip()
     {
         _paint = OnPaint;
@@ -65,6 +78,7 @@ internal sealed class Filmstrip : Component
     }
 
     private double Stride => _cellW + _gap;
+    internal double ScrollPosition => _scrollX;
 
     protected override void OnMount()
     {
@@ -76,6 +90,7 @@ internal sealed class Filmstrip : Component
     protected override void OnUnmount()
     {
         _attached = false;
+        CancelFling();
         try { _loadCts.Cancel(); } catch { }
         _loadCts.Dispose();
         if (_surface is not null && _dragPointer >= 0)
@@ -134,6 +149,7 @@ internal sealed class Filmstrip : Component
 
     private void ResetForEntries()
     {
+        CancelFling();
         try { _loadCts.Cancel(); } catch { }
         _loadCts.Dispose();
         _loadCts = new CancellationTokenSource();
@@ -158,6 +174,7 @@ internal sealed class Filmstrip : Component
         if (w <= 0 || h <= 0) return;
         bool changed = !_hasLayout || Math.Abs(w - _width) > 0.5 || Math.Abs(h - _height) > 0.5;
         if (!changed) return;
+        CancelFling();
         _width = w;
         _height = h;
         bool compact = w < 640;
@@ -286,6 +303,7 @@ internal sealed class Filmstrip : Component
             return;
         }
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
+        CancelFling();
         _surface.Focus();
         var rect = _surface.GetBoundingClientRect();
         _downIndex = HitTest(e.Position.X - rect.Left);
@@ -293,12 +311,15 @@ internal sealed class Filmstrip : Component
         _downX = e.Position.X;
         _downScrollX = _scrollX;
         _moved = false;
+        _samples.Clear();
+        AddSample(e.Timestamp, e.Position.X);
         _surface.SetPointerCapture(e.PointerId);
     }
 
     private void OnPointerMove(PointerEvent e)
     {
         if (e.PointerId != _dragPointer || _dragPointer < 0) return;
+        AddSample(e.Timestamp, e.Position.X);
         double dx = e.Position.X - _downX;
         if (!_moved && Math.Abs(dx) < 5) return;
         _moved = true;
@@ -316,12 +337,19 @@ internal sealed class Filmstrip : Component
         }
         bool moved = _moved;
         int index = _downIndex;
+        double velocity = moved ? ComputeFlingVelocity(e.Timestamp) : 0;
         _dragPointer = -1;
         _moved = false;
         _downIndex = -1;
-        if (!moved && index >= 0 && index < _entries.Count && _store is not null)
+        _samples.Clear();
+        if (!moved)
         {
-            _ = _store.SelectIndexAsync(index, force: false);
+            if (index >= 0 && index < _entries.Count && _store is not null)
+                _ = _store.SelectIndexAsync(index, force: false);
+        }
+        else
+        {
+            StartFling(velocity);
         }
     }
 
@@ -331,6 +359,8 @@ internal sealed class Filmstrip : Component
         _dragPointer = -1;
         _moved = false;
         _downIndex = -1;
+        _samples.Clear();
+        CancelFling();
     }
 
     private void OnWheel(WheelEvent e)
@@ -338,10 +368,94 @@ internal sealed class Filmstrip : Component
         if (_entries.Count == 0 || !_hasLayout) return;
         double delta = Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY) ? e.DeltaX : e.DeltaY;
         if (delta == 0) return;
+        CancelFling();
         ScrollTo(_scrollX + delta);
         LoadVisible();
         InvalidateStrip();
         e.PreventDefault();
+    }
+
+    private void AddSample(TimeSpan time, double x)
+    {
+        if (time == TimeSpan.Zero) time = Root?.Clock?.Now ?? TimeSpan.Zero;
+        _samples.Add(new ScrollSample(time, x));
+        var cutoff = time - TimeSpan.FromMilliseconds(120);
+        int remove = 0;
+        while (remove < _samples.Count - 2 && _samples[remove].Time < cutoff) remove++;
+        if (remove > 0) _samples.RemoveRange(0, remove);
+        while (_samples.Count > 24) _samples.RemoveAt(0);
+    }
+
+    private double ComputeFlingVelocity(TimeSpan upTime)
+    {
+        if (_samples.Count < 2) return 0;
+        var first = _samples[0];
+        var last = _samples[^1];
+        if (upTime == TimeSpan.Zero) upTime = last.Time;
+        if (upTime - last.Time > TimeSpan.FromMilliseconds(90)) return 0;
+        double dt = (last.Time - first.Time).TotalSeconds;
+        if (dt < 0.008) return 0;
+        // Finger moving left (negative dx) scrolls the strip forward (positive scroll velocity).
+        return -(last.X - first.X) / dt;
+    }
+
+    private void StartFling(double velocity)
+    {
+        if (!_attached || !_hasLayout || MaxScroll <= 0) return;
+        if (double.IsNaN(velocity) || double.IsInfinity(velocity)) return;
+        if (Math.Abs(velocity) < 120) return;
+        if (velocity > 6000) velocity = 6000;
+        else if (velocity < -6000) velocity = -6000;
+        CancelFling();
+        if (Root?.Clock is not { } clock) return;
+        _flinging = true;
+        _flingVelocity = velocity;
+        _lastFlingTick = TimeSpan.MinValue;
+        int gen = ++_flingGen;
+        _flingFrame = clock.ScheduleFrame(() => OnFlingFrame(gen));
+    }
+
+    private void OnFlingFrame(int gen)
+    {
+        _flingFrame = null;
+        if (!_attached || !_flinging || gen != _flingGen) return;
+        if (Root?.Clock is not { } clock)
+        {
+            _flinging = false;
+            return;
+        }
+        var now = clock.Now;
+        double dt = _lastFlingTick == TimeSpan.MinValue ? 1.0 / 60.0 : Math.Clamp((now - _lastFlingTick).TotalSeconds, 0.001, 0.05);
+        _lastFlingTick = now;
+        double next = _scrollX + _flingVelocity * dt;
+        double max = MaxScroll;
+        double clamped = Math.Clamp(next, 0, max);
+        if (Math.Abs(clamped - next) > 0.01) _flingVelocity = 0;
+        bool changed = Math.Abs(clamped - _scrollX) > 0.001;
+        _scrollX = clamped;
+        _flingVelocity *= Math.Exp(-dt / 0.28);
+        if (changed)
+        {
+            LoadVisible();
+            InvalidateStrip();
+        }
+        if (Math.Abs(_flingVelocity) < 20)
+        {
+            _flinging = false;
+            return;
+        }
+        int nextGen = _flingGen;
+        _flingFrame = clock.ScheduleFrame(() => OnFlingFrame(nextGen));
+    }
+
+    private void CancelFling()
+    {
+        _flinging = false;
+        _flingGen++;
+        _flingFrame?.Dispose();
+        _flingFrame = null;
+        _lastFlingTick = TimeSpan.MinValue;
+        _flingVelocity = 0;
     }
 
     // ------------------------------------------------------------------ painting

@@ -147,8 +147,9 @@ internal sealed class GridCell : Component
             Style = $"width:{Width}px;",
             OnClick = e =>
             {
-                if (e.ClickCount >= 2) OnOpen?.Invoke(entry);
-                else OnSelect?.Invoke(entry);
+                // Single click/tap opens the image directly; double click is no longer required.
+                OnSelect?.Invoke(entry);
+                OnOpen?.Invoke(entry);
             },
             OnPointerDown = e =>
             {

@@ -280,7 +280,7 @@ public sealed class FeatureTests
         var folderData = new DataTransfer { Text = folder };
         Assert.Equal(DragDropEffects.Copy, s.Window.SendDragEnter(folderData, pos, DragDropEffects.Copy));
         Assert.Equal(DragDropEffects.Copy, s.Window.SendDrop(folderData, pos, DragDropEffects.Copy));
-        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("large-photo.jpg") && ByClass(s, "grid-scroll") is not null, 12000), "dropped folder was not loaded");
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "large-photo.jpg", 12000), "dropped folder did not auto-open first image");
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
     }
 
@@ -404,6 +404,68 @@ public sealed class FeatureTests
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
         Swipe(center.X - 90, center.X + 90);
         Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "swipe right did not open previous image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Single_click_tile_browses_and_folder_load_can_auto_open_first()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+        var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
+        Assert.NotNull(tile);
+        ClickAt(s, tile!.GetBoundingRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "single click did not open viewer");
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+
+        var store = StoreOf(s);
+        _ = store.LoadFolderAsync(TestFiles.SampleDirectory, enterFirst: true);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "f-scan.pgm", 12000), "folder load with enterFirst did not browse first image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Filmstrip_touch_drag_continues_with_inertial_fling()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "strip-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string source = Path.Combine(TestFiles.SampleDirectory, "a-gradient.png");
+        for (int i = 0; i < 28; i++)
+            File.Copy(source, Path.Combine(dir, $"img-{i:00}.png"));
+        PicasaApplication.StartupArgument = dir;
+        PicasaApplication.AutoOpenIndex = 0;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "filmstrip-canvas") is not null && ByClass(s, "stage-surface") is not null, 12000));
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+        var canvas = ByClass(s, "filmstrip-canvas")!;
+        var filmstrip = canvas.Owner as Filmstrip;
+        Assert.NotNull(filmstrip);
+        var rect = canvas.GetBoundingClientRect();
+        var from = new Point(rect.Left + rect.Width * 0.65f, rect.Center.Y);
+        var to = new Point(rect.Left + rect.Width * 0.35f, rect.Center.Y);
+        double t = 4000;
+        RawPointerEvent P(RawPointerEventType type, Point p, PointerButtons changed, PointerButtons buttons)
+        {
+            t += 16;
+            return new RawPointerEvent(type, PointerType.Touch, 2, p, changed, buttons, KeyModifiers.None, TimeSpan.FromMilliseconds(t));
+        }
+        s.Root.Input.DispatchPointer(P(RawPointerEventType.Down, from, PointerButtons.Left, PointerButtons.Left));
+        for (int i = 1; i <= 4; i++)
+        {
+            float k = i / 4f;
+            var p = new Point(from.X + (to.X - from.X) * k, from.Y);
+            s.Root.Input.DispatchPointer(P(RawPointerEventType.Move, p, PointerButtons.None, PointerButtons.Left));
+        }
+        s.Root.Input.DispatchPointer(P(RawPointerEventType.Up, to, PointerButtons.Left, PointerButtons.None));
+        Pump(s, 1);
+        double afterRelease = filmstrip!.ScrollPosition;
+        Assert.True(afterRelease > 20, $"filmstrip drag did not scroll: {afterRelease}");
+        Pump(s, 8);
+        Assert.True(filmstrip.ScrollPosition > afterRelease + 5, $"filmstrip fling did not continue: {afterRelease} -> {filmstrip.ScrollPosition}");
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
     }
 
