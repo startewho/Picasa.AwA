@@ -161,45 +161,6 @@ jobs:
           bash tools/ci/package-linux.sh 0.0.0-ci "${{ matrix.rid }}" out/desktop out
           test -f "out/Picasa.AwA-0.0.0-ci-${{ matrix.rid }}-nativeaot.tar.gz"
 
-  desktop-macos:
-    name: Desktop build (macOS ${{ matrix.rid }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: osx-arm64
-            runner: macos-15
-          - rid: osx-x64
-            runner: macos-15-intel
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10 + 11
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
-
-      - name: Publish Desktop NativeAOT (${{ matrix.rid }})
-        run: |
-          dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj \
-            -c Release -r ${{ matrix.rid }} -p:NativeAot=true -p:Version=0.0.0-ci -o out/desktop
-          test -x out/desktop/Picasa.AwA
-          file out/desktop/Picasa.AwA
-
-      - name: Package macOS app bundle
-        run: |
-          bash tools/ci/package-macos.sh 0.0.0-ci "${{ matrix.rid }}" out/desktop out
-          test -f "out/Picasa.AwA-0.0.0-ci-${{ matrix.rid }}-nativeaot.zip"
-          unzip -l "out/Picasa.AwA-0.0.0-ci-${{ matrix.rid }}-nativeaot.zip" | grep -q 'Picasa.AwA.app/Contents/Info.plist'
-
   android:
     name: Android build (arm64 + x64)
     runs-on: windows-latest
@@ -247,65 +208,6 @@ jobs:
             if (-not $apk) { throw "No signed APK was produced for $rid." }
             Get-Item $apk.FullName | Select-Object FullName, Length
           }
-
-  ios:
-    name: iOS build (simulator + unsigned device IPA)
-    runs-on: macos-26
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10 + 11
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
-
-      - name: Install .NET iOS workload
-        run: dotnet workload install ios
-
-      - name: Show iOS toolchain
-        run: |
-          dotnet --info
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-
-      - name: Build iOS simulator app
-        run: |
-          dotnet build src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj \
-            -c Release -f net10.0-ios26.0 -r iossimulator-arm64 \
-            -p:EnableCodeSigning=false -p:Version=0.0.0-ci
-          sim_app="$(find src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0/iossimulator-arm64 -maxdepth 1 -name '*.app' -type d | head -n 1)"
-          if [ -z "$sim_app" ]; then
-            echo 'No simulator .app bundle was produced.' >&2
-            find src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0 -maxdepth 3 -type d >&2 || true
-            exit 1
-          fi
-          echo "Simulator app: $sim_app"
-
-      - name: Publish unsigned iOS device app
-        run: |
-          dotnet publish src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj \
-            -c Release -f net10.0-ios26.0 -r ios-arm64 \
-            -p:EnableCodeSigning=false -p:ArchiveOnBuild=false -p:Version=0.0.0-ci -o out/ios
-          app="$(find out/ios src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0/ios-arm64 -maxdepth 4 -name '*.app' -type d 2>/dev/null | head -n 1)"
-          if [ -z "$app" ]; then
-            echo 'No iOS device .app bundle was produced.' >&2
-            find out/ios src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0 -maxdepth 4 -type d >&2 || true
-            exit 1
-          fi
-          echo "Device app: $app"
-          echo "$app" > out/ios-app-path.txt
-
-      - name: Package unsigned IPA
-        run: |
-          bash tools/ci/package-ios.sh 0.0.0-ci "$(cat out/ios-app-path.txt)" out
-          test -f out/Picasa.AwA-0.0.0-ci-ios-arm64-unsigned.ipa
 
   browser-wasm:
     name: Browser WebAssembly + smoke

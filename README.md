@@ -3,8 +3,8 @@
 一个 **AwAUI 纯 C# 代码优先**（`AwAUIUseMarkup=false`，重写 `Component.Build()`，产品 UI 不使用 `.awaui` / XAML / HTML；Browser 头仅保留最小 WebAssembly 启动壳 `wwwroot/index.html`）的看图软件。交互与视觉参考 Google Picasa：**图库缩略图网格 + 查看器深色/浅色舞台 + 底部缩略图预览带（filmstrip）+ 可折叠信息面板**，使用 AwA.Arc 主题、图标、Tooltip、Badge 与样式。
 
 - **在线体验（浏览器 WebAssembly）**：<https://startewho.github.io/Picasa.AwA/>（GitHub Pages 项目主页）。新增 `src/Picasa.AwA.Browser`（`net10.0-browser` + `AwAUI.Browser.App`），与桌面/Android 共用同一套 `Picasa.AwA.App` UI 与解码器；图片完全在浏览器本地解码，不会上传到服务器。
-- **NativeAOT 全覆盖（桌面与 Android）**：桌面（`net11.0`，**Windows x64/ARM64、Linux x64/ARM64、macOS arm64/x64**）与 Android（`net11.0-android`）均使用 CoreCLR NativeAOT；Windows 原生 exe 约 20 MB；Android 按 ABI 分开打包为 `android-arm64`（仅 `arm64-v8a`，约 8.8 MB）与 `android-x64`（仅 `x86_64`，约 9.3 MB），APK 内只含对应的原生 `libPicasa.AwA.Android.so`。
-- **iOS**：新增 `src/Picasa.AwA.iOS`（`net10.0-ios26.0` + `AwAUI.iOS.App`，Metal GPU 渲染），使用 .NET iOS Release AOT；CI 同时验证模拟器 `.app` 与设备 `.app` 并打包未签名 `.ipa`。
+- **NativeAOT 全覆盖（Windows / Linux 桌面与 Android）**：桌面（`net11.0`，**Windows x64/ARM64、Linux x64/ARM64**）与 Android（`net11.0-android`）均使用 CoreCLR NativeAOT；Windows 原生 exe 约 20 MB；Android 按 ABI 分开打包为 `android-arm64`（仅 `arm64-v8a`，约 8.8 MB）与 `android-x64`（仅 `x86_64`，约 9.3 MB），APK 内只含对应的原生 `libPicasa.AwA.Android.so`。
+- **发布平台**：GitHub Release 与 CI 发布产物仅包含 Windows（x64/ARM64）、Linux（x64/ARM64）、Android（arm64/x64）与浏览器 WebAssembly；**macOS 与 iOS 不再提供发布产物**（相关源码与兼容代码保留在仓库中，不参与 CI/Release 打包）。
 - **自定义标题栏**：桌面去掉系统标题栏，使用顶部工具栏作为 caption 区域，内置最小化/最大化(还原)/关闭按钮；通过 AwAUI `WindowDecorations.ExtendClientArea` + `data-window-region` 保留原生圆角、阴影、拖拽、边缘缩放、系统菜单与 Win11 Snap Layouts。
 - **亮色 / 暗色主题**：工具栏太阳/月亮按钮一键切换，Arc 主题 token、全部应用 CSS 变量、舞台绘制、胶片带绘制与窗口主题同步切换，选择会持久化。
 - **低内存看图**：预览级按窗口适配解码（桌面 8 MP / 移动 3 MP），放大时才提升到完整级别（桌面 24 MP / 移动 8 MP）；8 位主路径直接解码进 `AwAUI.Graphics.Bitmap` 的非托管像素，无中间整帧拷贝；旧位图延迟安全释放；缩略图直接生成 Bitmap、限制并发并缩小缓存。24 MP JPEG 在 1200×800 查看器中的无头峰值工作集从 **343.9 MB 降到 134.2 MB**，私有内存从 **303.6 MB 降到 91.4 MB**。
@@ -87,8 +87,8 @@
 - `WindowOptions.Decorations = WindowDecorations.ExtendClientArea`，`MinWidth=360`、`MinHeight=480`、圆角 Round。
 - 顶栏根元素 `data-window-region="caption"` 负责拖动、双击最大化/还原、右键系统菜单和贴边；搜索框显式 `client`；交互控件自动解析为 client；三键分别标记 `minimize` / `maximize` / `close`，最大化状态监听 `StateChanged` 切换图标。
 - 主题偏好写入应用数据 `lists.txt`（`THEME\tlight|dark`）；启动时恢复并同步 `ArcTheme`、根 CSS 类 `theme-light`、舞台背景与窗口 `Theme`。
-- 程序图标：`AppIcon` 程序化绘制蓝紫圆角照片图标（最大 1024px）；`tools/Picasa.AwA.Preview --gen-icons <dir>` 生成 16–1024 多尺寸 PNG 与 `app.ico`。Windows 桌面通过 `ApplicationIcon` 嵌入（条件限定 Windows），Android 使用 `mipmap-xxxhdpi` 启动图标，iOS 使用 `Assets.xcassets/AppIcon.appiconset`，macOS 由发布脚本从 `assets/app-icon-1024.png` 生成 `.icns`。
-- 跨平台窗口细节：Linux 启用 `UseClientSideWindowDecorations()`，让自定义顶栏作为 CSD；macOS `ExtendClientArea` 保留原生红绿灯，`TitleBarInset` 监听 `Window.TitleBarInsets` 为品牌区域留出左侧安全间距；窗口三键在 Windows/Linux 渲染，macOS 使用系统原生按钮。
+- 程序图标：`AppIcon` 程序化绘制蓝紫圆角照片图标（最大 1024px）；`tools/Picasa.AwA.Preview --gen-icons <dir>` 生成 16–1024 多尺寸 PNG 与 `app.ico`。Windows 桌面通过 `ApplicationIcon` 嵌入（条件限定 Windows），Android 使用 `mipmap-xxxhdpi` 启动图标；macOS/iOS 不参与发布打包。
+- 跨平台窗口细节：Linux 启用 `UseClientSideWindowDecorations()`，让自定义顶栏作为 CSD；窗口三键在 Windows/Linux 渲染（macOS 兼容代码保留但不发布构建）。
 - 界面细节：侧栏底部“打开文件夹 / 选择图片文件”左对齐；打开文件入口统一使用 `FileImage` 图标；查看器底部预览带开关使用 `Rows2`（上下结构）图标。
 - 平台文件操作降级：回收站仅对桌面真实路径生效（`RecycleBin`，使用手动 `Marshal` 缓冲区调用 Win32 `SHFileOperationW`，NativeAOT 安全）；SAF/content URI 与浏览器文件只移除列表记录；复制图片在平台不支持 `ClipboardFormats.Image` 时回退复制路径文本并 Toast 提示。
 
@@ -102,10 +102,10 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Desktop     AwAUI.Desktop.App 入口（net11.0），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Android     AwAUI.Android.App 入口（net11.0-android），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Browser     AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 启动壳/字体，GitHub Pages 静态站点
-├─ src/Picasa.AwA.iOS         AwAUI.iOS.App 入口（net10.0-ios26.0）+ Info.plist + AppIcon 资源目录
+├─ src/Picasa.AwA.iOS         iOS 工程源码（保留，不参与 CI/Release 发布）
 ├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（33 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
-├─ tools/ci/                  Linux/macOS/iOS 发布打包脚本（供 Release 与 CI 共用）
+├─ tools/ci/                  Linux 发布打包脚本（供 Release 与 CI 共用）
 ├─ tools/browser-smoke.mjs    Browser WASM 文件夹上传与图库冒烟测试（CI 使用）
 └─ assets/                    app.ico、app-icon.png、app-icon-1024.png 等（由 --gen-icons 生成）
 ```
@@ -133,35 +133,18 @@ dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r wi
 ```
 > 本机已验证 `win-arm64` 的托管编译与 NativeAOT 构建图，但本机 Visual Studio 未安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`，无法在本机完成原生链接；`.github/workflows/release.yml` 在 `windows-latest` 上会检测并自动安装该组件后发布 `win-arm64` zip。
 
-**Linux / macOS NativeAOT 发布**
+**Linux NativeAOT 发布**
 ```bash
 # Linux（需 clang、zlib 开发包；产物为 Picasa.AwA 可执行文件）
 dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r linux-x64 -p:NativeAot=true -o out/desktop
 dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r linux-arm64 -p:NativeAot=true -o out/desktop
 bash tools/ci/package-linux.sh 0.0.0-dev linux-x64 out/desktop out
-
-# macOS（需 Xcode Command Line Tools；生成 .app 应用包并 ad-hoc 签名）
-dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r osx-arm64 -p:NativeAot=true -o out/desktop
-dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj -c Release -r osx-x64 -p:NativeAot=true -o out/desktop
-bash tools/ci/package-macos.sh 0.0.0-dev osx-arm64 out/desktop out
 ```
 - Linux 产物打包为 `Picasa.AwA-<version>-<rid>-nativeaot.tar.gz`，包含可执行文件、README、LICENSE、`.desktop` 文件与图标；需要 X11/Wayland 桌面环境，无显示环境可用 `--software` 或配合 Xvfb。
-- macOS 产物打包为 `Picasa.AwA-<version>-<rid>-nativeaot.zip`，包含 `Picasa.AwA.app`、README、LICENSE；`.app` 使用 `assets/app-icon-1024.png` 生成 `.icns`，Info.plist 写入版本与 `NSHighResolutionCapable`，并执行 ad-hoc `codesign`（未公证）。
-- 桌面端新增 `--smoke-test` 参数：启动后约 1.2 秒自动关闭窗口并返回 0，用于 CI 冒烟验证（Windows 与 Linux/Xvfb 已配置，macOS 通过测试矩阵覆盖无头 UI 测试）。
+- 桌面端新增 `--smoke-test` 参数：启动后约 1.2 秒自动关闭窗口并返回 0，用于 CI 冒烟验证（Windows 与 Linux/Xvfb 已配置）。
 
-### iOS（.NET iOS，未签名 IPA）
-```bash
-# 在 macOS + Xcode 上执行；需要 dotnet workload install ios
-# 1) 验证模拟器构建（无需签名）
-dotnet build src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj -c Release -f net10.0-ios26.0 -r iossimulator-arm64 -p:EnableCodeSigning=false
-
-# 2) 发布设备 .app（未签名）并打包 .ipa
-dotnet publish src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj -c Release -f net10.0-ios26.0 -r ios-arm64 \
-  -p:EnableCodeSigning=false -p:ArchiveOnBuild=false -o out/ios
-bash tools/ci/package-ios.sh 0.0.0-dev out/ios/Picasa.AwA.iOS.app out
-```
-- 工程：`net10.0-ios26.0`（匹配 `AwAUI.iOS.App 0.3.10` 资产）、`SupportedOSPlatformVersion=15.0`、Bundle ID `com.picasaawa.viewer`，`Info.plist` 配置 `AwAUISceneDelegate`、横竖屏与 iPad 支持，`Assets.xcassets/AppIcon.appiconset` 提供完整 iPhone/iPad 图标集。
-- 使用 `.NET iOS Release AOT`（Mono full AOT），并非 CoreCLR NativeAOT；未包含 Apple 签名证书，发布产物为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`，需自行签名或通过 AltStore/Sideloadly 等侧载。尚未在真机/模拟器上实际运行验证。
+### iOS / macOS
+- iOS 与 macOS 不再提供本地发布说明、打包脚本或 CI/Release 产物；`src/Picasa.AwA.iOS` 工程源码与共享代码中的 macOS 兼容分支仅保留在仓库中，不属于发布目标。
 
 ### Android（NativeAOT，arm64 与 x64 分开打包）
 ```powershell
@@ -199,18 +182,15 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 - **构建 Job**：
   1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 33 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.sh` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
-  3. `Desktop NativeAOT (macOS osx-arm64 / osx-x64)`（`macos-15` / `macos-15-intel`）：发布 NativeAOT，由 `tools/ci/package-macos.sh` 生成 `.icns`、`Info.plist`、ad-hoc 签名并打包 `Picasa.AwA-<version>-osx-<rid>-nativeaot.zip`。
-  4. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。
-  5. `iOS`（`macos-26`）：安装 .NET iOS workload，构建 `iossimulator-arm64` 验证模拟器 `.app`，发布未签名 `ios-arm64` 设备 `.app`，由 `tools/ci/package-ios.sh` 打包 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。
-  6. `Browser WebAssembly`（`ubuntu-latest`）：发布并打包 `Picasa.AwA-<version>-web-wasm.zip`。
-- **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明（Windows、Linux、macOS、Android、iOS、Web WASM 包与在线地址）。
+  3. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。
+  4. `Browser WebAssembly`（`ubuntu-latest`）：发布并打包 `Picasa.AwA-<version>-web-wasm.zip`。
+- **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明（Windows、Linux、Android、Web WASM 包与在线地址）。不再包含 macOS 与 iOS 发布产物。
 
 ### CI（`.github/workflows/ci.yml`）
 - 触发：push 到 `master` / `main`、Pull Request、手动 `workflow_dispatch`；concurrency 按分支取消旧运行。
-- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 24 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成）。
-- `Desktop build (Windows/Linux/macOS)` 矩阵：6 个 RID 全部构建 NativeAOT；Windows `win-x64` 与 Linux 两个架构运行 `--smoke-test`，Linux/macOS 同时验证打包脚本与产物结构。
+- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 33 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成；macOS 仅运行测试，不产出发布物）。
+- `Desktop build (Windows/Linux)` 矩阵：4 个 RID（`win-x64` / `win-arm64` / `linux-x64` / `linux-arm64`）构建 NativeAOT；Windows `win-x64` 与 Linux 两个架构运行 `--smoke-test`，Linux 同时验证打包脚本与产物结构。
 - `Android build`：一次安装 Android workload 后依次发布 `android-arm64` 与 `android-x64` 并校验 `*-Signed.apk`。
-- `iOS build`：在 `macos-26` 上构建模拟器 `.app`、发布未签名设备 `.app` 并生成 `.ipa` 校验产物。
 - `Browser WebAssembly + smoke`：发布 WASM 后通过 `tools/browser-smoke.mjs` 在真实 Chromium headless 中打开 `/Picasa.AwA/` 子路径、点击“打开文件夹”上传目录并断言图库出现 `album` 与图片条目，同时检查控制台 0 错误。
 - **Android 发布签名（可选 secrets）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置时使用 .NET Android 默认调试签名，APK 文件名仍为 `-Signed.apk`；Release 说明会注明签名方式。
 - 依赖 GitHub 托管 runner 上的 Android SDK/NDK；workflow 会打印 `ANDROID_HOME`、`JAVA_HOME`、已安装 NDK 列表，并显式传入 `AndroidSdkDirectory` / `JavaSdkDirectory`。
@@ -268,10 +248,11 @@ dotnet run --project tools/Picasa.AwA.Preview -- --folder C:\Temp\picasa-samples
 - **色彩/HDR**：尚未执行完整 ICC 色彩管理，按解码后的 RGB 数值显示并在信息面板提示；HDR 统一做 SDR 色调映射，不支持 HDR 输出。
 - **超大图**：当前采用“预览/完整两级预算 + 2 的幂缩放 + 整幅解码”策略，尚未实现 512px 瓦片金字塔与窗口区域按需解码；超过完整预算（桌面 24 MP / 移动 8 MP）的图片在 100% 时仍会被降采样。
 - **浏览器版本限制**：浏览器不能访问任意本地磁盘路径；文件夹浏览通过浏览器安全的“文件夹上传”选择器（`<input webkitdirectory>`）一次性读取所选目录及其子目录，无法像桌面那样记住/自动恢复上次文件夹、监听磁盘变化或直接打开任意路径（File System Access API 目录句柄未接入）。受 AwAUI 浏览器存储与自定义读取上限限制，单个文件上限 256 MB，且每次读取/解码会完整读入浏览器内存（WASM 32 位地址空间）；关闭页面后收藏/最近/主题不持久化（会话内收藏与最近查看正常）；WebDAV/本地文件 URL 等未支持。首次加载与中文字体按需下载需联网（或自托管 `wwwroot`）；真实 Firefox/Safari/移动端真机与 WASM AOT 仍待进一步验证（本机用 Edge headless 验证了 Chromium 内核、文件夹上传、子路径部署与软件渲染 fallback）。
-- 尚未实现：多选/范围选择、右键菜单、复制到剪贴板、回收站、幻灯片、拖放打开、双指捏合、WIC/Magick 可选扩展 Provider、面向 100 MP 级超大图的磁盘瓦片缓存。
+- 尚未实现：多选/范围选择、WIC/Magick 可选扩展 Provider、面向 100 MP 级超大图的磁盘瓦片缓存。
 - Android 完成了 NativeAOT 构建/发布验证（arm64 与 x64 分开打包，APK 仅含对应 ABI 的原生 `.so` 与启动图标），但 **尚未在真机或模拟器上运行验证**。
 - Windows ARM64 已配置 NativeAOT 发布命令与 GitHub Actions 构建（自动补齐 MSVC ARM64 工具），本机因未安装 ARM64 工具链未产出本地 ARM64 exe。
-- **Linux / macOS / iOS**：已配置 NativeAOT（iOS 为 .NET iOS Release AOT）发布、打包脚本与 CI 全平台构建/测试；本机为 Windows，Linux/macOS 原生链接与运行、iOS 模拟器/设备构建均交由 GitHub Actions CI 在对应 runner 上验证。macOS `.app` 为 ad-hoc 签名且未公证，需右键打开或移除 quarantine；iOS `.ipa` 未签名且尚未真机验证。
+- **Linux**：已配置 NativeAOT 发布、`tools/ci/package-linux.sh` 打包与 CI（`linux-x64` / `linux-arm64`）构建/冒烟；本机为 Windows，Linux 原生链接与运行由 GitHub Actions CI 在对应 runner 上验证。
+- **macOS / iOS**：已移除 macOS 与 iOS 的发布配置、打包脚本及 Release/CI 发布产物；源码与兼容代码保留但不再作为发布目标。
 
 ## 第三方与许可提示
 
