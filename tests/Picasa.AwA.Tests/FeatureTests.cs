@@ -377,6 +377,37 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Touch_swipe_at_fit_switches_to_next_and_previous_image()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
+        var surface = ByClass(s, "stage-surface")!;
+        var center = surface.GetBoundingClientRect().Center;
+        double t = 9000;
+        void Swipe(double fromX, double toX)
+        {
+            RawPointerEvent P(RawPointerEventType type, double x, PointerButtons changed, PointerButtons buttons)
+            {
+                t += 16;
+                return new RawPointerEvent(type, PointerType.Touch, 0, new Point((float)x, center.Y), changed, buttons, KeyModifiers.None, TimeSpan.FromMilliseconds(t));
+            }
+            s.Root.Input.DispatchPointer(P(RawPointerEventType.Down, fromX, PointerButtons.Left, PointerButtons.Left));
+            s.Root.Input.DispatchPointer(P(RawPointerEventType.Move, (fromX + toX) / 2, PointerButtons.None, PointerButtons.Left));
+            s.Root.Input.DispatchPointer(P(RawPointerEventType.Move, toX, PointerButtons.None, PointerButtons.Left));
+            s.Root.Input.DispatchPointer(P(RawPointerEventType.Up, toX, PointerButtons.Left, PointerButtons.None));
+        }
+        Swipe(center.X + 90, center.X - 90);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png", 12000), "swipe left did not open next image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+        Swipe(center.X - 90, center.X + 90);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "swipe right did not open previous image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Recycle_bin_moves_file_to_trash_on_unix()
     {
         if (OperatingSystem.IsWindows()) return;

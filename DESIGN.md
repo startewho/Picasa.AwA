@@ -95,7 +95,7 @@
 
 ### 0.12 浏览器 WebAssembly 版本与 GitHub Pages（v0.5）
 
-- **工程**：新增 `src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj`（`Microsoft.NET.Sdk.WebAssembly`、`net10.0-browser`、`AwAUI.Browser.App 0.3.10`、`AwAUI.DevTools` 仅 Debug、`AllowUnsafeBlocks=true` 供 `JSImport` 源生成器使用），引用共享 `Picasa.AwA.App`；加入 `Picasa.AwA.slnx`。`Program.cs` 先注册 `BrowserFileBridge.PickFolderAsync = BrowserFolderPicker.PickAsync`，再用 `BrowserAppBuilder.Create().UseFallbackFont("fonts/NotoSansSC-Regular.otf").RunApplicationAsync(new PicasaApplication(), args)`，与桌面/Android 共用同一 `PicasaApplication` / `PicasaShell` / `AppStore` / 解码管线。Release 不启用 `RunAOTCompilation`（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载；构建日志的无优化警告属预期）。
+- **工程**：新增 `src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj`（`Microsoft.NET.Sdk.WebAssembly`、`net10.0-browser`、`AwAUI.Browser.App 0.3.16`、`AwAUI.DevTools` 仅 Debug、`AllowUnsafeBlocks=true` 供 `JSImport` 源生成器使用），引用共享 `Picasa.AwA.App`；加入 `Picasa.AwA.slnx`。`Program.cs` 先注册 `BrowserFileBridge.PickFolderAsync = BrowserFolderPicker.PickAsync`，再用 `BrowserAppBuilder.Create().UseFallbackFont("fonts/NotoSansSC-Regular.otf").RunApplicationAsync(new PicasaApplication(), args)`，与桌面/Android 共用同一 `PicasaApplication` / `PicasaShell` / `AppStore` / 解码管线。Release 不启用 `RunAOTCompilation`（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载；构建日志的无优化警告属预期）。
 - **静态壳与资源**：`wwwroot/index.html` 仅作启动壳（内联 ES module 调用 `createAwAuiRuntime` → `runMain`，加载遮罩在挂载完成后移除，页面 UI 全部由 AwAUI 在 `<canvas id="app">` 绘制）；`wwwroot/picasa-browser.js` 是文件夹选择 JS 模块（`pickFolder` / `readFile`，经 `JSHost.ImportAsync("picasa-browser", "../picasa-browser.js")` 加载）；`favicon.png` 复用 `assets/app-icon-64.png`；`.nojekyll` 防止 `_framework` / `_content` 被 GitHub Pages Jekyll 忽略。中文字体使用 `fontTools` 从 Noto Sans CJK SC 裁剪的 GB2312 常用字 + 界面文字子集（2.8 MB OTF，`AwAUI.Browser.App` 在首次缺字时按需下载，`wwwroot/fonts/OFL.txt` 附带 SIL OFL 1.1 许可；启动时先用内嵌 Noto Sans 拉丁字体绘制首帧）。
 - **浏览器文件夹上传（`BrowserFolderPicker` + `BrowserFileBridge`）**：
   - 浏览器无法暴露真实目录路径，AwAUI `BrowserStorageProvider.OpenFolderAsync` 也始终返回 `null`。浏览器头通过 `<input type="file" webkitdirectory multiple>` 打开浏览器的“文件夹上传”选择器，递归枚举所选目录及子文件夹（读取 `webkitRelativePath`），不发起任何网络上传；JS 将每个 `File` 对象保存在模块内 `Map<id, File>`，返回 `id / name / relativePath / size / lastModified` 元数据记录（`\u001f` / `\n` 分隔 + `encodeURIComponent`，避免 JSON 反射）。
@@ -144,12 +144,12 @@
   - NativeAOT 发布 RID 扩展到 `win-x64` / `win-arm64` / `linux-x64` / `linux-arm64` / `osx-arm64` / `osx-x64`；Linux 需要 clang + zlib1g-dev，macOS 需要 Xcode CLT。
   - 打包脚本：`tools/ci/package-linux.sh` 产出含可执行文件、README、LICENSE、`.desktop`、图标的 `*.tar.gz`；`tools/ci/package-macos.sh` 生成 `Picasa.AwA.app/Contents/{MacOS,Resources,Info.plist}`、由 1024px PNG 经 `sips`/`iconutil` 生成 `.icns`、ad-hoc `codesign --force --deep --sign - --timestamp=none` 后用 `ditto` 打包 `*.zip`。
 - **iOS**（`src/Picasa.AwA.iOS`）：
-  - `net10.0-ios26.0`（匹配 `AwAUI.iOS.App 0.3.10` 的 `net10.0-ios26.0` 资产）、`OutputType=Exe`、`SupportedOSPlatformVersion=15.0`、`ApplicationId=com.picasaawa.viewer`、`ApplicationTitle=Picasa.AwA`；共享 `PicasaApplication` 通过 `IosAppBuilder.Create().ConfigurePlatform(...).RunApplication(_ => new PicasaApplication(), args)` 启动，Metal GPU 渲染（`AwAUI.Rhi.Metal`），Debug 才引用 DevTools。
+  - `net10.0-ios26.0`（匹配 `AwAUI.iOS.App 0.3.16` 的 `net10.0-ios26.0` 资产）、`OutputType=Exe`、`SupportedOSPlatformVersion=15.0`、`ApplicationId=com.picasaawa.viewer`、`ApplicationTitle=Picasa.AwA`；共享 `PicasaApplication` 通过 `IosAppBuilder.Create().ConfigurePlatform(...).RunApplication(_ => new PicasaApplication(), args)` 启动，Metal GPU 渲染（`AwAUI.Rhi.Metal`），Debug 才引用 DevTools。
   - `Info.plist` 配置 `CFBundleDisplayName`、Bundle ID、`LSRequiresIPhoneOS`、`UIDeviceFamily`（iPhone/iPad）、`UIApplicationSceneManifest` 的 `AwAUISceneDelegate`、横竖屏、`UIRequiredDeviceCapabilities=arm64` 与 `XSAppIconAssets=Assets.xcassets/AppIcon.appiconset`。
   - `Assets.xcassets/AppIcon.appiconset` 由 `assets/app-icon-1024.png` 缩放生成 20/29/40/58/60/76/80/87/120/152/167/180/1024 多尺寸 PNG 与 `Contents.json`；图标扁平化到品牌渐变底色上避免透明圆角。
   - Release 使用 `.NET iOS` 官方 Release AOT（Mono full AOT，iOS 平台本身的 AOT 路径；并非 CoreCLR NativeAOT）。CI 用 `EnableCodeSigning=false` 构建 `iossimulator-arm64` `.app` 做编译/资源验证，并发布未签名 `ios-arm64` 设备 `.app`；`tools/ci/package-ios.sh` 用 `ditto` 生成 `Payload/*.app` 后 `zip` 为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。未包含 Apple 证书/描述文件，真机安装需自行签名或侧载。
 - **Release 工作流**（`.github/workflows/release.yml`，当前状态）：仅保留 `desktop-nativeaot`（Windows win-x64/win-arm64）、`desktop-nativeaot-linux`（linux-x64/linux-arm64）、`android-nativeaot`（android-arm64/android-x64）、`browser-wasm`；`desktop-nativeaot-macos` 与 `ios` job 已移除，`release` job 依赖这 4 个构建 job。Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟。
-- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 33 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
+- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 34 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
 - **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`tools/browser-smoke.mjs`（Edge headless）通过；Linux NativeAOT 链接与运行由 CI runner 验证；macOS/iOS 不再作为发布目标。
 
 ---
@@ -249,11 +249,11 @@ Picasa.AwA.slnx
 
 | 依赖 | 版本 | 用途与说明 |
 |---|---|---|
-| `AwAUI.Desktop.App` | 0.3.10 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
-| `AwAUI.Arc` | 0.3.4 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；依赖 AwAUI ≥ 0.3.8，需验证与 0.3.10 组合 |
+| `AwAUI.Desktop.App` | 0.3.16 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
+| `AwAUI.Arc` | 0.3.6 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；已与 AwAUI 0.3.16 组合验证 |
 | `Sdcb.SimdCodecs` | 2.1.0 | 内建解码门面；纯托管、SIMD、NativeAOT 兼容 |
 | `Sdcb.SimdCodecs.Heif` | 2.1.0（可选） | HEIC 解码，需显式注册；HEVC 专利需产品侧决策 |
-| `AwAUI.DevTools` | 0.3.10（仅 Debug） | 性能与重建诊断 |
+| `AwAUI.DevTools` | 0.3.16（仅 Debug） | 性能与重建诊断 |
 
 ### 2.1 必须尊重的 AwAUI / Arc 事实
 
@@ -790,7 +790,7 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 
 ### M0 技术验证（半天–1 天）
 
-- AwAUI 0.3.10 + AwA.Arc 0.3.4 + SimdCodecs 2.1.0 实际还原、启动一个纯 C# Arc 深色窗口。
+- AwAUI 0.3.16 + AwA.Arc 0.3.6 + SimdCodecs 2.1.0 实际还原、启动一个纯 C# Arc 深色窗口。
 - 验证 SimdCodecs 解码结果写入 `AwAUI.Graphics.Bitmap`（BGRA 预乘、颜色通道、alpha）并正确显示；确认直接解码到非托管缓冲的可行性与安全释放方式。
 - 验证 `DrawingSurface` 指针拖拽/滚轮缩放只重绘不重建；2× DPI 下 5000 万像素样本的帧耗时。
 - 测 `ImageDecoder.Open(path)` 扫描 1 万文件的耗时与内存；验证 HEIF 注册；确认目标 SimdCodecs 版本是否已带 AVIF，决定升级/插件策略。
@@ -827,7 +827,7 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 ### 风险
 
 1. **SimdCodecs 迭代快**：AVIF 尚未进入已发布门面、HEIF 单独发包、API 可能随 2.x 变化 → 固定版本、薄适配层、M0 先验证。
-2. **AwAUI 0.3.10 与 Arc 0.3.4 的版本差**：Arc 0.3.4 基于 AwAUI 0.3.8 构建 → M0 首日做真实组合验证，若冲突则固定到共同兼容版本。
+2. **AwAUI 0.3.16 与 Arc 0.3.6 的版本差**：Arc 0.3.6 基于 AwAUI 0.3.8 构建 → M0 首日做真实组合验证，若冲突则固定到共同兼容版本。
 3. **大图区域解码成本**：非原生区域格式仍是全解后裁剪，JPEG 区域解码也不省主要计算 → 用全幅预算、瓦片网格合并、去抖和清晰级别策略兜底。
 4. **色彩管理范围**：SimdCodecs 不提供 ICC 完整变换；v1 必须诚实标注“未应用配置文件”，不要把未转换颜色当准确颜色展示。
 5. **HDR 输出**：AwAUI 当前显示管线以 8 位 *sRGB 位图为主；v1 定位为 HDR→SDR 色调映射显示，不承诺 HDR 显示器直通。
@@ -850,7 +850,7 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **幻灯片（`SlideshowOverlay` + `TickSlideshow`）**：`AppStore.IsSlideshowActive/IsSlideshowPaused/SlideshowIntervalSeconds`；`PicasaShell` 的 8ms 时钟泵在 UI 线程调用 `TickSlideshow(clock.Now)`，图片 `Loading` 时暂停计时、就绪后按间隔循环推进；支持 2/3/5/10 秒循环切换、暂停/继续、上一张/下一张（手动切换重置计时）。播放时 `ViewerTopBar`/`ViewerStatusBar`/`InfoPanel`/`Filmstrip` 隐藏（`ViewerStage` 保持挂载避免重新解码），底部悬浮控制条提供全部操作；`Esc` 退出、`Space` 暂停。
 - **拖放打开**：`.picasa-app` 根节点注册 `OnDragEnter/Over/Leave/Drop`，`CanAcceptDrop` 兼容桌面文件列表、`file://` URI、路径文本与浏览器格式-only 事件；`DragDropOverlay` 显示投放提示。`HandleDropCore` 同步解析本地路径（文件夹→`LoadFolderAsync`，文件→`LoadItemsAsync(..., enterFirst 单张)`），无路径 `StorageFile` 走 `CreatePickedItemAsync`；浏览器目录拖放由 `picasa-browser.js` window capture 监听 `webkitGetAsEntry` 递归遍历，`BrowserFileBridge.TakeDroppedAsync` 取回文件记录（`\u0001` 表示空目录，文件夹一律进入图库网格；普通图片文件仍由 AwAUI 拖放管线处理，单张进入查看器）。
 - **双指捏合与惯性平移（`ViewerStage` + `StageController`）**：`DrawingSurface` 挂载 `PinchGestureRecognizer` 并处理 `OnPinch`/`OnSmartMagnify`；触摸双指或平台触控板捏合（macOS/iOS/Wayland/Browser ctrl+wheel）统一进入 `StageController.Pinch`，按累计 `PinchEvent.Scale` 计算相对上一帧的倍率（AwAUI 的 `DeltaScale` 是累计缩放的加性差，多步捏合必须用累计值比例才能精确）以焦点为锚缩放，并用双指焦点位移做双指平移；多指针时取消单指拖拽会话。单指/鼠标拖拽记录 120ms 样本窗口并平滑估算速度，松手超过 140 px/s 启动帧循环惯性（时间常数 280ms、24 px/s 停止阈值、边界处对应轴速度归零、最大 6000 px/s）；新的指针/滚轮/适应/缩放/切图都会取消惯性。`SmartMagnify` 在焦点切换适应/100%。
-- **测试**：新增 `FeatureTests` 9 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；Unix 回收站）。总计 33 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
+- **测试**：新增 `FeatureTests` 10 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；触摸左右滑动切换上一张/下一张；Unix 回收站）。总计 34 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
 
 ---
 
@@ -860,3 +860,11 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **CI**（`.github/workflows/ci.yml`）：删除 `desktop-macos` 与 `ios` job；保留 Windows/Linux 桌面 NativeAOT、Android、Browser WASM 构建与冒烟，以及 Windows/Ubuntu/macOS 的共享测试矩阵（macOS 仅测试、不产出发布物）。
 - **打包脚本**：删除 `tools/ci/package-macos.sh`、`tools/ci/package-ios.sh`；保留 `tools/ci/package-linux.sh`。
 - **源码保留**：`src/Picasa.AwA.iOS` 工程与共享代码中的 macOS 兼容分支（`RecycleBin`、`TitleBarInset`、`WindowControls` 等）保留在仓库中，仅不再作为受支持的发布目标；后续如需彻底移除平台代码可再单独清理。
+
+---
+
+## 15. v0.9 Android 稳定性、返回键与触摸手势
+
+- **返回键 / 右侧滑动**：`PicasaShell` 订阅 `IBackButtonService.BackRequested`，按优先级关闭右键菜单/退出幻灯片/关闭信息面板/从查看器返回图库/关闭侧栏；在主图库界面调用 `AndroidHostBridge.MinimizeRequested`（Android `MainActivity` 注册为 `MoveTaskToBack(true)`）最小化任务。`MainActivity` 使用 `LaunchMode.SingleTask`，重复从桌面打开会恢复现有任务而不是创建新的 Activity。这样右侧系统返回手势不会反复销毁/重建 Activity，且查看器返回会先回到上一级界面。
+- **Activity 资源释放**：`ThumbnailService.Dispose()` 释放内存 LRU 中全部非托管缩略图位图；`StageController.DetachImmediate()` 同步释放当前自有位图、金字塔层级和待退役位图队列，避免 Android Activity 销毁时帧时钟停止导致 `Marshal.AllocHGlobal` 像素内存累积；`AppStore.Shutdown()` 在根组件卸载时调用以上清理并清空会话缓存。`PicasaShell` 卸载时清理 `ActiveStore` 引用。
+- **触摸手势**：`ViewerStage` 在保留双指捏合/双指平移/单指拖拽惯性/双击切换的基础上，新增触摸横向滑动切换图片（仅在图片未超出视口、单指、滑动距离 ≥64px 且横向主导时触发；多指捏合或缩放后平移不会误触发）。Android 返回键、资源释放与手势均补充了无头测试覆盖。

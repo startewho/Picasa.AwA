@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -21,6 +22,12 @@ internal sealed class ViewerStage : Component
     private readonly Action<SmartMagnifyEvent> _smartMagnify;
     private readonly Action<PointerEvent> _stagePointerDown;
     private readonly PinchGestureRecognizer _pinchRecognizer = new();
+    private readonly HashSet<long> _touchPointers = new();
+    private long _swipePointer = -1;
+    private double _swipeStartX;
+    private double _swipeStartY;
+    private TimeSpan _swipeStartTime;
+    private bool _swipeBlocked;
     private AppStore? _store;
     private DrawingSurfaceElement? _surface;
 
@@ -102,6 +109,29 @@ internal sealed class ViewerStage : Component
     private void OnPointerDown(PointerEvent e)
     {
         if (_store is null || _surface is null) return;
+        if (e.PointerType == PointerType.Touch)
+        {
+            if (_touchPointers.Count == 0)
+            {
+                _touchPointers.Add(e.PointerId);
+                _swipePointer = e.PointerId;
+                _swipeStartX = e.Position.X;
+                _swipeStartY = e.Position.Y;
+                _swipeStartTime = e.Timestamp;
+                _swipeBlocked = false;
+            }
+            else
+            {
+                _touchPointers.Add(e.PointerId);
+                _swipeBlocked = true;
+            }
+        }
+        else
+        {
+            _touchPointers.Clear();
+            _swipePointer = -1;
+            _swipeBlocked = false;
+        }
         _surface.Focus();
         _store.Stage.PointerDown(_surface, e);
     }
@@ -113,12 +143,36 @@ internal sealed class ViewerStage : Component
 
     private void OnPointerUp(PointerEvent e)
     {
-        _store?.Stage.PointerUp(e);
+        if (_store is null) return;
+        _store.Stage.PointerUp(e);
+        if (e.PointerType != PointerType.Touch) return;
+        _touchPointers.Remove(e.PointerId);
+        if (e.PointerId == _swipePointer)
+        {
+            bool canSwipe = !_swipeBlocked && _touchPointers.Count == 0 && _store.Stage.HasImage && !_store.Stage.IsZoomedBeyondViewport;
+            double dx = e.Position.X - _swipeStartX;
+            double dy = e.Position.Y - _swipeStartY;
+            double dt = (e.Timestamp - _swipeStartTime).TotalMilliseconds;
+            if (canSwipe && Math.Abs(dx) >= 64 && Math.Abs(dx) > Math.Abs(dy) * 1.4 && (dt <= 0 || dt <= 800))
+            {
+                _store.Stage.CancelDrag();
+                if (dx < 0) _store.Next();
+                else _store.Previous();
+            }
+            _swipePointer = -1;
+        }
+        if (_touchPointers.Count == 0) _swipeBlocked = false;
     }
 
     private void OnPointerCancel(PointerEvent e)
     {
         _store?.Stage.PointerCancel(e);
+        if (e.PointerType == PointerType.Touch)
+        {
+            _touchPointers.Remove(e.PointerId);
+            if (e.PointerId == _swipePointer) _swipePointer = -1;
+            if (_touchPointers.Count == 0) _swipeBlocked = false;
+        }
     }
 
     private void OnDoubleClick(PointerEvent e)
@@ -143,6 +197,7 @@ internal sealed class ViewerStage : Component
     private void OnPinch(PinchEvent e)
     {
         if (_store is null || _surface is null) return;
+        _swipeBlocked = true;
         var rect = _surface.GetBoundingClientRect();
         _store.Stage.Pinch(e.Focus.X - rect.Left, e.Focus.Y - rect.Top, e.Scale, e.Phase);
         e.PreventDefault();

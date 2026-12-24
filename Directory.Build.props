@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <AwAuiVersion>0.3.10</AwAuiVersion>
-    <ArcVersion>0.3.4</ArcVersion>
+    <AwAuiVersion>0.3.16</AwAuiVersion>
+    <ArcVersion>0.3.6</ArcVersion>
     <SimdCodecsVersion>2.1.0</SimdCodecsVersion>
   </PropertyGroup>
 </Project>

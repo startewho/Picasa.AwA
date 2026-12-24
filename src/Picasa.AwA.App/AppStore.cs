@@ -1602,7 +1602,11 @@ public sealed class AppStore
         _animGen++;
         StopDocumentWork();
         StopSlideshow();
-        Stage.Detach();
+        CloseContextMenu();
+        if (IsDragOver.Peek()) IsDragOver.Value = false;
+        Stage.DetachImmediate();
+        _thumbnails.Dispose();
+        _sessionItems.Clear();
     }
 
     private static string Short(string s, int max) => string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s[..max] + "…";

@@ -28,6 +28,7 @@ public sealed class ThumbnailService
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _memory = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _lru = new();
     private readonly int _maxEntries;
+    private bool _disposed;
 
     public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 220)
     {
@@ -68,7 +69,7 @@ public sealed class ThumbnailService
         var key = KeyOf(item, edge);
         lock (_gate)
         {
-            if (!_memory.TryGetValue(key, out var node)) return null;
+            if (_disposed || !_memory.TryGetValue(key, out var node)) return null;
             _lru.Remove(node);
             _lru.AddFirst(node);
             return node.Value.Bitmap;
@@ -77,12 +78,17 @@ public sealed class ThumbnailService
 
     public async Task<Bitmap?> LoadAsync(MediaItem item, int edge, CancellationToken ct = default)
     {
+        if (_disposed) return null;
         var key = KeyOf(item, edge);
         if (TryGetCached(item, edge) is { } cached) return cached;
         try
         {
             var loaded = await Task.Run(() => LoadCoreAsync(item, edge, key, ct), ct).ConfigureAwait(false);
-            if (loaded is not null) AddToMemory(key, loaded);
+            if (loaded is not null && !AddToMemory(key, loaded))
+            {
+                loaded.Dispose();
+                return null;
+            }
             return loaded;
         }
         catch (OperationCanceledException)
@@ -177,11 +183,12 @@ public sealed class ThumbnailService
         File.Move(tmp, path);
     }
 
-    private void AddToMemory(string key, Bitmap bitmap)
+    private bool AddToMemory(string key, Bitmap bitmap)
     {
         lock (_gate)
         {
-            if (_memory.ContainsKey(key)) return;
+            if (_disposed) return false;
+            if (_memory.ContainsKey(key)) return true;
             var node = _lru.AddFirst(new CacheEntry(key, bitmap));
             _memory[key] = node;
             while (_memory.Count > _maxEntries && _lru.Last is { } last)
@@ -191,6 +198,7 @@ public sealed class ThumbnailService
                 // Do not dispose: visible cells may still hold this bitmap until their next rebuild.
                 // Once unreferenced, Bitmap's finalizer releases the unmanaged pixels.
             }
+            return true;
         }
     }
 
@@ -198,8 +206,33 @@ public sealed class ThumbnailService
     {
         lock (_gate)
         {
+            if (_disposed) return;
             _memory.Clear();
             _lru.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Releases every cached native thumbnail bitmap. Called when the root UI is torn down (for example an
+    /// Android Activity being destroyed) so unmanaged pixel memory does not accumulate across reopen cycles.
+    /// </summary>
+    public void Dispose()
+    {
+        List<CacheEntry>? entries = null;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            entries = new List<CacheEntry>(_lru);
+            _memory.Clear();
+            _lru.Clear();
+        }
+        if (entries is not null)
+        {
+            foreach (var entry in entries)
+            {
+                try { entry.Bitmap.Dispose(); } catch { }
+            }
         }
     }
 }

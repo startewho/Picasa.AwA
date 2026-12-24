@@ -39,6 +39,7 @@ public sealed class StageController
     private bool _lastFitMode;
     private PointerDragSession<(ViewportTransform Start, double StartX, double StartY)> _drag = new();
     private readonly List<Bitmap> _levels = new();
+    private readonly HashSet<Bitmap> _pendingRetire = new();
     private ViewportTransform _zoomTarget = new(1, 0, 0);
     private bool _zoomAnimating;
     private IDisposable? _zoomFrame;
@@ -76,6 +77,9 @@ public sealed class StageController
     public bool HasImage => _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
     public bool IsPlaceholder => _isPlaceholder;
     public bool IsFitMode => _fitMode;
+    /// <summary>True only when the scaled image is larger than the stage on at least one axis (so dragging can pan).</summary>
+    public bool IsZoomedBeyondViewport =>
+        HasImage && _hasViewport && (_imageWidth * _transform.Scale > _viewportWidth + 0.5 || _imageHeight * _transform.Scale > _viewportHeight + 0.5);
     // Zoom is reported relative to full source pixels, so it stays stable when a lower-res preview is replaced by detail.
     public double ZoomPercent => _transform.Scale * Math.Max(0.01, _dpr) * _decodedFraction * 100.0;
     public Bitmap? Bitmap => _bitmap;
@@ -94,7 +98,15 @@ public sealed class StageController
         Invalidate();
     }
 
-    public void Detach()
+    public void Detach() => DetachCore(immediate: false);
+
+    /// <summary>
+    /// Detach and synchronously dispose every owned bitmap/pyramid level without waiting for a UI frame.
+    /// Used when the host Activity/window is shutting down, where the frame clock may never tick again.
+    /// </summary>
+    public void DetachImmediate() => DetachCore(immediate: true);
+
+    private void DetachCore(bool immediate)
     {
         CancelMotion();
         _drag.End();
@@ -102,7 +114,15 @@ public sealed class StageController
         _activePointers.Clear();
         _multiTouch = false;
         _pinchActive = false;
-        RetireCurrentOwned();
+        if (immediate)
+        {
+            FlushPendingRetires();
+            DisposeCurrentOwned();
+        }
+        else
+        {
+            RetireCurrentOwned();
+        }
         _bitmap = null;
         _imageWidth = 0;
         _imageHeight = 0;
@@ -118,6 +138,27 @@ public sealed class StageController
         if (_ownsBitmap) Retire(_bitmap);
         foreach (var level in _levels) Retire(level);
         _levels.Clear();
+    }
+
+    private void DisposeCurrentOwned()
+    {
+        if (_ownsBitmap && _bitmap is not null) TryDispose(_bitmap);
+        foreach (var level in _levels) TryDispose(level);
+        _levels.Clear();
+        _ownsBitmap = false;
+    }
+
+    private void FlushPendingRetires()
+    {
+        if (_pendingRetire.Count == 0) return;
+        foreach (var bitmap in _pendingRetire) TryDispose(bitmap);
+        _pendingRetire.Clear();
+    }
+
+    private static void TryDispose(Bitmap? bitmap)
+    {
+        if (bitmap is null) return;
+        try { bitmap.Dispose(); } catch { }
     }
 
     private void CancelZoomAnimation()
@@ -158,17 +199,18 @@ public sealed class StageController
     /// <summary>Disposes a superseded owned bitmap after the next frame has replaced the display list that referenced it.</summary>
     private void Retire(Bitmap? old)
     {
-        if (old is null) return;
+        if (old is null || !_pendingRetire.Add(old)) return;
         if (_root?.Clock is { } clock)
         {
             clock.Schedule(TimeSpan.FromMilliseconds(80), () =>
             {
-                try { old.Dispose(); } catch { }
+                if (_pendingRetire.Remove(old)) TryDispose(old);
             });
         }
         else
         {
-            try { old.Dispose(); } catch { }
+            _pendingRetire.Remove(old);
+            TryDispose(old);
         }
     }
 
@@ -545,6 +587,7 @@ public sealed class StageController
         _activePointers.Clear();
         _multiTouch = false;
         _pinchActive = false;
+        CancelInertia();
     }
 
     /// <summary>

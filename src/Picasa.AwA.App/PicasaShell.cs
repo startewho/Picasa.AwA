@@ -9,6 +9,7 @@ public sealed class PicasaShell : Component
 {
     private readonly AppStore _store = new();
     private readonly Ref<Element> _rootRef = new();
+    private IBackButtonService? _backButton;
     private bool _started;
     private bool _mounted;
 
@@ -22,6 +23,8 @@ public sealed class PicasaShell : Component
         base.OnMount();
         _mounted = true;
         ActiveStore = _store;
+        _backButton = Platform.Get<IBackButtonService>();
+        if (_backButton is not null) _backButton.BackRequested += OnPlatformBackRequested;
         _rootRef.Current?.Focus();
         var root = Root;
         if (root is not null)
@@ -65,8 +68,44 @@ public sealed class PicasaShell : Component
     protected override void OnUnmount()
     {
         _mounted = false;
+        if (_backButton is not null)
+        {
+            _backButton.BackRequested -= OnPlatformBackRequested;
+            _backButton = null;
+        }
         _store.Shutdown();
+        if (ReferenceEquals(ActiveStore, _store)) ActiveStore = null;
         base.OnUnmount();
+    }
+
+    private void OnPlatformBackRequested()
+    {
+        if (!_mounted) return;
+        if (_store.ContextMenu.Peek() is not null)
+        {
+            _rootRef.Current?.Focus();
+            _store.CloseContextMenu();
+            return;
+        }
+        if (_store.IsSlideshowActive.Peek())
+        {
+            _store.StopSlideshow();
+            return;
+        }
+        if (_store.Screen.Peek() == AppScreen.Viewer)
+        {
+            if (_store.InfoOpen.Peek()) _store.InfoOpen.Value = false;
+            else if (_store.SidebarOpen.Peek()) _store.SidebarOpen.Value = false;
+            else _store.GoLibrary();
+            return;
+        }
+        if (_store.SidebarOpen.Peek())
+        {
+            _store.SidebarOpen.Value = false;
+            return;
+        }
+        if (AndroidHostBridge.MinimizeRequested is { } minimize && minimize()) return;
+        HostWindow?.Close();
     }
 
     protected override Node Build()
