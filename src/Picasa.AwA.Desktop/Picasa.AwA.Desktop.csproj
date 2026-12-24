@@ -5,7 +5,8 @@
     <RootNamespace>Picasa.AwA.Desktop</RootNamespace>
     <AssemblyName>Picasa.AwA</AssemblyName>
     <ApplicationTitle>Picasa.AwA</ApplicationTitle>
-    <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
+    <!-- Windows-only PE icon resource; Linux/macOS builds retire the ico/icns from assets via packaging. -->
+    <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">..\..\assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

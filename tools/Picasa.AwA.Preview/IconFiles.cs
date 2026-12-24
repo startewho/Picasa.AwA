@@ -11,7 +11,7 @@ internal static class IconFiles
     public static void Generate(string directory)
     {
         Directory.CreateDirectory(directory);
-        int[] sizes = [256, 128, 64, 48, 32, 24, 16];
+        int[] sizes = [1024, 512, 256, 128, 64, 48, 32, 24, 16];
         var pngs = new Dictionary<int, byte[]>();
         var temp = Path.Combine(directory, ".png-tmp");
         Directory.CreateDirectory(temp);
@@ -30,6 +30,8 @@ internal static class IconFiles
             try { Directory.Delete(temp, recursive: true); } catch { }
         }
 
+        File.WriteAllBytes(Path.Combine(directory, "app-icon-1024.png"), pngs[1024]);
+        File.WriteAllBytes(Path.Combine(directory, "app-icon-512.png"), pngs[512]);
         File.WriteAllBytes(Path.Combine(directory, "app-icon.png"), pngs[256]);
         File.WriteAllBytes(Path.Combine(directory, "app-icon-128.png"), pngs[128]);
         File.WriteAllBytes(Path.Combine(directory, "app-icon-64.png"), pngs[64]);

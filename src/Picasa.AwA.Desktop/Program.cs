@@ -18,8 +18,12 @@ public static class Program
                 break;
             }
         }
+        if (Array.IndexOf(args, "--smoke-test") >= 0)
+            PicasaApplication.SmokeTestExitDelayMs = 1200;
 
         return AwAppBuilder.Create()
+            // Linux (especially GNOME/Wayland without a decoration protocol) uses our custom caption bar as CSD.
+            .UseClientSideWindowDecorations()
 #if DEBUG
             .UseDevToolsPanel()
 #endif

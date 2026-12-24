@@ -30,6 +30,13 @@ public sealed class PicasaShell : Component
             _started = true;
             _ = _store.LoadInitialAsync(PicasaApplication.StartupArgument);
         }
+        if (PicasaApplication.SmokeTestExitDelayMs is { } delay && HostWindow is { } window)
+        {
+            Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(Math.Max(100, delay)), () =>
+            {
+                try { window.Close(); } catch { }
+            });
+        }
     }
 
     /// <summary>

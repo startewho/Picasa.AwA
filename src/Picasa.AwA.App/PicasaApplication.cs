@@ -20,6 +20,9 @@ public sealed class PicasaApplication : Application
     /// <summary>Headless preview/test hook: force light/dark theme at startup (null = use persisted preference).</summary>
     public static bool? ForceLightTheme { get; set; }
 
+    /// <summary>CI smoke hook: when set, the desktop shell closes its window after the given delay.</summary>
+    public static int? SmokeTestExitDelayMs { get; set; }
+
     public override void Initialize()
     {
         ArcControls.Register();

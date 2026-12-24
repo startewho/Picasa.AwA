@@ -12,7 +12,7 @@ public static class AppIcon
 {
     public static Bitmap CreateBitmap(int size)
     {
-        size = Math.Clamp(size, 16, 512);
+        size = Math.Clamp(size, 16, 1024);
         var bmp = new Bitmap(new PixelSize(size, size), AwAUI.Graphics.PixelFormat.Bgra8888);
         const int SS = 3; // 3x3 supersampling for smooth edges at small sizes
         double inv = 256.0 / size;

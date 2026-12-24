@@ -60,7 +60,9 @@ public sealed class UiTests
     {
         var fonts = new FontCollection { SystemFonts = SystemFonts.Default };
         foreach (string generic in new[] { "sans-serif", "system-ui", "ui-sans-serif" })
-            fonts.SetGenericFamily(generic, "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Noto Sans", "Arial");
+            fonts.SetGenericFamily(generic,
+                "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC",
+                "WenQuanYi Micro Hei", "DejaVu Sans", "Segoe UI", "Noto Sans", "Arial");
         return new DefaultTextEngine(fonts);
     }
 

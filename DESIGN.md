@@ -1,6 +1,6 @@
 # Picasa.AwA 看图软件设计稿 v0.3
 
-> 状态：设计已落地为可运行 MVP（Windows 桌面 NativeAOT + Android NativeAOT + 浏览器 WebAssembly + GitHub Pages + 响应式布局 + 自定义标题栏 + 亮/暗主题 + 低内存解码）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
+> 状态：设计已落地为可运行 MVP（Windows/Linux/macOS 桌面 NativeAOT + Android NativeAOT + iOS .NET iOS + 浏览器 WebAssembly + GitHub Pages + 全平台 CI + 响应式布局 + 自定义标题栏 + 亮/暗主题 + 低内存解码）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
 > 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，产品 UI 不使用 `.awaui` / XAML / HTML，Browser 头仅保留最小 WASM 启动壳）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位；**NativeAOT 为硬性要求（桌面与 Android 均是）**；**Android 必须支持**；**布局必须响应式**。  
 > 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，用 AwA.Arc 的设计语言重新表达，不复制其素材与商标。
 
@@ -131,6 +131,24 @@
   - 向放大方向连续滚轮（24 帧）平均 8.99ms、最大 12.03ms，无细节切换卡顿或画面跳变（旧方案在 6MP 预览 → 24MP 细节切换时还需构建大位图 mip）。
   - UI 测试 `Viewer_wheel_zoom_changes_zoom_indicator_without_errors` 与 `Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent` 通过（24/24），后者新增断言：细节加载完成后缩放读数仍保持 `100%`。
 - **内存权衡**：预构建显示层级约占位图内存 1/3（6MP 预览约 +8 MB）；细节提升时直接复用旧预览位图及其层级作为低层级，不再为细节位图另外构建一套降采样位图。相比 AwAUI 在缩放过程中临时生成并缓存 mip 的内存占用基本相当，同时避免了 UI 线程卡顿与内存尖峰。
+
+### 0.14 Linux / macOS 桌面、iOS 与全平台 CI（v0.7）
+
+- **Desktop 跨平台**（`src/Picasa.AwA.Desktop`）：
+  - `<ApplicationIcon>` 改为仅在 Windows 主机生效（`Condition="'$(OS)' == 'Windows_NT'"`），避免 Linux/macOS 构建处理 `.ico`；`OutputType=WinExe` 与 AwAUI 跨平台模板一致，在非 Windows 上按普通可执行文件输出。
+  - `Program.cs` 调用 `AwAppBuilder.Create().UseClientSideWindowDecorations()`：Linux（尤其 GNOME/Wayland 无装饰协议）使用应用自绘标题栏作为 CSD；新增 `--smoke-test` 参数，经 `PicasaApplication.SmokeTestExitDelayMs` 在 `PicasaShell.OnMount` 中用 UI 时钟约 1.2 秒后关闭窗口，供 CI 启动冒烟。
+  - macOS `ExtendClientArea` 保留原生红绿灯；新增 `TitleBarInset` 组件监听 `Window.TitleBarInsetsChanged`，在 `LibraryTopBar` / `ViewerTopBar` 左侧留出原生标题栏安全区；`WindowControls` 在 macOS 不渲染，Linux/Windows 渲染自绘三键。
+  - `AppIcon.CreateBitmap` 上限提升至 1024px；`--gen-icons` 新增生成 `assets/app-icon-1024.png` 与 `app-icon-512.png`，供 macOS `.icns`、Linux `.desktop` 图标与 iOS AppIcon 资源使用。
+  - NativeAOT 发布 RID 扩展到 `win-x64` / `win-arm64` / `linux-x64` / `linux-arm64` / `osx-arm64` / `osx-x64`；Linux 需要 clang + zlib1g-dev，macOS 需要 Xcode CLT。
+  - 打包脚本：`tools/ci/package-linux.sh` 产出含可执行文件、README、LICENSE、`.desktop`、图标的 `*.tar.gz`；`tools/ci/package-macos.sh` 生成 `Picasa.AwA.app/Contents/{MacOS,Resources,Info.plist}`、由 1024px PNG 经 `sips`/`iconutil` 生成 `.icns`、ad-hoc `codesign --force --deep --sign - --timestamp=none` 后用 `ditto` 打包 `*.zip`。
+- **iOS**（`src/Picasa.AwA.iOS`）：
+  - `net10.0-ios26.0`（匹配 `AwAUI.iOS.App 0.3.10` 的 `net10.0-ios26.0` 资产）、`OutputType=Exe`、`SupportedOSPlatformVersion=15.0`、`ApplicationId=com.picasaawa.viewer`、`ApplicationTitle=Picasa.AwA`；共享 `PicasaApplication` 通过 `IosAppBuilder.Create().ConfigurePlatform(...).RunApplication(_ => new PicasaApplication(), args)` 启动，Metal GPU 渲染（`AwAUI.Rhi.Metal`），Debug 才引用 DevTools。
+  - `Info.plist` 配置 `CFBundleDisplayName`、Bundle ID、`LSRequiresIPhoneOS`、`UIDeviceFamily`（iPhone/iPad）、`UIApplicationSceneManifest` 的 `AwAUISceneDelegate`、横竖屏、`UIRequiredDeviceCapabilities=arm64` 与 `XSAppIconAssets=Assets.xcassets/AppIcon.appiconset`。
+  - `Assets.xcassets/AppIcon.appiconset` 由 `assets/app-icon-1024.png` 缩放生成 20/29/40/58/60/76/80/87/120/152/167/180/1024 多尺寸 PNG 与 `Contents.json`；图标扁平化到品牌渐变底色上避免透明圆角。
+  - Release 使用 `.NET iOS` 官方 Release AOT（Mono full AOT，iOS 平台本身的 AOT 路径；并非 CoreCLR NativeAOT）。CI 用 `EnableCodeSigning=false` 构建 `iossimulator-arm64` `.app` 做编译/资源验证，并发布未签名 `ios-arm64` 设备 `.app`；`tools/ci/package-ios.sh` 用 `ditto` 生成 `Payload/*.app` 后 `zip` 为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。未包含 Apple 证书/描述文件，真机安装需自行签名或侧载。
+- **Release 工作流**（`.github/workflows/release.yml`）：新增 `desktop-nativeaot-linux`（`ubuntu-latest` + `ubuntu-24.04-arm`）、`desktop-nativeaot-macos`（`macos-15` + `macos-15-intel`）、`ios`（`macos-26`）；`release` job 依赖全部 6 个构建 job，产物新增 Linux `.tar.gz`、macOS `.zip`、iOS `-unsigned.ipa`；Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟；Release 说明与下载列表同步更新。
+- **CI 工作流**（`.github/workflows/ci.yml`）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 24 个 xUnit 测试；`desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`desktop-macos`（osx-arm64/osx-x64，打包脚本 + zip 结构校验）、`android`（一次装 workload 依次构建两个 ABI APK）、`ios`（模拟器构建 + 未签名设备 IPA）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）。
+- **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`linux-x64`/`osx-arm64` 的托管编译（`NativeAot=false`）、iOS `net10.0-ios26.0` 模拟器/设备目标编译与 IPA 打包流程、`tools/browser-smoke.mjs`（Edge headless）通过；Linux/macOS 原生 NativeAOT 链接与 iOS 完整 Xcode 构建由 CI runner 验证。
 
 ---
 

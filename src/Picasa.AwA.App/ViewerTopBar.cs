@@ -53,6 +53,7 @@ internal sealed class ViewerTopBar : Component
             Class = "topbar viewer-topbar",
             Children =
             [
+                new TitleBarInset(),
                 new Div
                 {
                     Class = "back-btn",

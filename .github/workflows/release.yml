@@ -91,6 +91,13 @@ jobs:
           dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj `
             -c Release -r ${{ matrix.rid }} -p:NativeAot=true -p:Version=$env:APP_VERSION -o out/desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'out/desktop/Picasa.AwA.exe')) { throw 'Picasa.AwA.exe was not produced.' }
+
+      - name: Smoke test (win-x64 only)
+        if: matrix.rid == 'win-x64'
+        run: |
+          & .\out\desktop\Picasa.AwA.exe --software --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Desktop smoke test failed with exit code $LASTEXITCODE" }
 
       - name: Package Desktop zip
         run: |
@@ -104,6 +111,115 @@ jobs:
           Get-Item $zip | Select-Object FullName, Length
 
       - name: Upload Desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}-nativeaot
+          path: out/Picasa.AwA-*-${{ matrix.rid }}-nativeaot.zip
+          if-no-files-found: error
+
+  desktop-nativeaot-linux:
+    name: Desktop NativeAOT (Linux ${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install Linux NativeAOT / smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang zlib1g-dev xvfb libx11-6 libxext6 libxrender1 libxi6 libxrandr2 \
+            libxcursor1 libxfixes3 libgl1 libegl1 libfontconfig1 fonts-dejavu-core
+
+      - name: Compute version
+        run: |
+          v="${RELEASE_VERSION#v}"
+          if [ -z "$v" ]; then echo 'Release version is empty.' >&2; exit 1; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Building Picasa.AwA $v (${{ matrix.rid }})"
+
+      - name: Publish Desktop NativeAOT (${{ matrix.rid }})
+        run: |
+          dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj \
+            -c Release -r ${{ matrix.rid }} -p:NativeAot=true -p:Version="$APP_VERSION" -o out/desktop
+          test -x out/desktop/Picasa.AwA
+          file out/desktop/Picasa.AwA
+
+      - name: Smoke test (${{ matrix.rid }})
+        run: |
+          xvfb-run -a -s "-screen 0 1440x900x24" timeout 25s ./out/desktop/Picasa.AwA --software --smoke-test
+
+      - name: Package Linux tar.gz
+        run: bash tools/ci/package-linux.sh "$APP_VERSION" "${{ matrix.rid }}" out/desktop out
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}-nativeaot
+          path: out/Picasa.AwA-*-${{ matrix.rid }}-nativeaot.tar.gz
+          if-no-files-found: error
+
+  desktop-nativeaot-macos:
+    name: Desktop NativeAOT (macOS ${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-arm64
+            runner: macos-15
+          - rid: osx-x64
+            runner: macos-15-intel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Compute version
+        run: |
+          v="${RELEASE_VERSION#v}"
+          if [ -z "$v" ]; then echo 'Release version is empty.' >&2; exit 1; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Building Picasa.AwA $v (${{ matrix.rid }})"
+
+      - name: Publish Desktop NativeAOT (${{ matrix.rid }})
+        run: |
+          dotnet publish src/Picasa.AwA.Desktop/Picasa.AwA.Desktop.csproj \
+            -c Release -r ${{ matrix.rid }} -p:NativeAot=true -p:Version="$APP_VERSION" -o out/desktop
+          test -x out/desktop/Picasa.AwA
+          file out/desktop/Picasa.AwA
+
+      - name: Package macOS app bundle
+        run: bash tools/ci/package-macos.sh "$APP_VERSION" "${{ matrix.rid }}" out/desktop out
+
+      - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.rid }}-nativeaot
@@ -225,6 +341,76 @@ jobs:
           path: out/package/*
           if-no-files-found: error
 
+  ios:
+    name: iOS (.NET iOS, unsigned IPA)
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install .NET iOS workload
+        run: dotnet workload install ios
+
+      - name: Show iOS toolchain
+        run: |
+          dotnet --info
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Compute version
+        run: |
+          v="${RELEASE_VERSION#v}"
+          if [ -z "$v" ]; then echo 'Release version is empty.' >&2; exit 1; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Building Picasa.AwA $v (ios-arm64)"
+
+      - name: Build iOS simulator app
+        run: |
+          dotnet build src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj \
+            -c Release -f net10.0-ios26.0 -r iossimulator-arm64 \
+            -p:EnableCodeSigning=false -p:Version="$APP_VERSION"
+          sim_app="$(find src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0/iossimulator-arm64 -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          if [ -z "$sim_app" ]; then
+            echo 'No simulator .app bundle was produced.' >&2
+            find src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0 -maxdepth 3 -type d >&2 || true
+            exit 1
+          fi
+          echo "Simulator app: $sim_app"
+
+      - name: Publish unsigned iOS device app (.app)
+        run: |
+          dotnet publish src/Picasa.AwA.iOS/Picasa.AwA.iOS.csproj \
+            -c Release -f net10.0-ios26.0 -r ios-arm64 \
+            -p:EnableCodeSigning=false -p:ArchiveOnBuild=false -p:Version="$APP_VERSION" -o out/ios
+          app="$(find out/ios src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0/ios-arm64 -maxdepth 4 -name '*.app' -type d 2>/dev/null | head -n 1)"
+          if [ -z "$app" ]; then
+            echo 'No iOS device .app bundle was produced.' >&2
+            find out/ios src/Picasa.AwA.iOS/bin/Release/net10.0-ios26.0 -maxdepth 4 -type d >&2 || true
+            exit 1
+          fi
+          echo "Device app: $app"
+          echo "$app" > out/ios-app-path.txt
+
+      - name: Package unsigned IPA
+        run: bash tools/ci/package-ios.sh "$APP_VERSION" "$(cat out/ios-app-path.txt)" out
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64-unsigned
+          path: out/Picasa.AwA-*-ios-arm64-unsigned.ipa
+          if-no-files-found: error
+
   browser-wasm:
     name: Browser WebAssembly
     runs-on: ubuntu-latest
@@ -257,6 +443,7 @@ jobs:
       - name: Package WebAssembly static site zip
         run: |
           test -f out/browser/wwwroot/index.html
+          test -f out/browser/wwwroot/picasa-browser.js
           test -f out/browser/wwwroot/.nojekyll
           cd out/browser/wwwroot
           zip -r -q "../../Picasa.AwA-${APP_VERSION}-web-wasm.zip" .
@@ -272,7 +459,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [desktop-nativeaot, android-nativeaot, browser-wasm]
+    needs: [desktop-nativeaot, desktop-nativeaot-linux, desktop-nativeaot-macos, android-nativeaot, ios, browser-wasm]
     if: github.ref_type == 'tag' || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
@@ -315,29 +502,39 @@ jobs:
           body: |
             ## Picasa.AwA ${{ steps.tag.outputs.tag }}
 
-            AwAUI 纯 C# 代码优先看图软件，Windows 桌面与 Android 均为 NativeAOT，同时提供浏览器 WebAssembly 版本。
+            AwAUI 纯 C# 代码优先看图软件：Windows、Linux、macOS、Android 为 NativeAOT，另外提供 iOS 与浏览器 WebAssembly 版本。
 
             ### 下载
             - `Picasa.AwA-*-win-x64-nativeaot.zip`：Windows x64 原生可执行文件（CoreCLR NativeAOT）。
             - `Picasa.AwA-*-win-arm64-nativeaot.zip`：Windows ARM64 原生可执行文件（CoreCLR NativeAOT）。
+            - `Picasa.AwA-*-linux-x64-nativeaot.tar.gz`：Linux x64 原生可执行文件（CoreCLR NativeAOT，含 `.desktop` 文件）。
+            - `Picasa.AwA-*-linux-arm64-nativeaot.tar.gz`：Linux ARM64 原生可执行文件（CoreCLR NativeAOT）。
+            - `Picasa.AwA-*-osx-arm64-nativeaot.zip`：macOS Apple Silicon 应用包（`Picasa.AwA.app`，NativeAOT，ad-hoc 签名）。
+            - `Picasa.AwA-*-osx-x64-nativeaot.zip`：macOS Intel 应用包（`Picasa.AwA.app`，NativeAOT，ad-hoc 签名）。
             - `Picasa.AwA-*-android-arm64-nativeaot.apk`：Android arm64-v8a NativeAOT APK（.NET 11 for Android）。
             - `Picasa.AwA-*-android-x64-nativeaot.apk`：Android x86_64 NativeAOT APK（.NET 11 for Android）。
+            - `Picasa.AwA-*-ios-arm64-unsigned.ipa`：iOS arm64 未签名 IPA（.NET iOS Release AOT；需自行使用 Apple 证书/描述文件或 AltStore/Sideloadly 签名安装）。
             - `Picasa.AwA-*-web-wasm.zip`：浏览器 WebAssembly 静态站点（解压后托管其中的 `wwwroot` 目录即可）。
             - `SHA256SUMS.txt`：校验和。
 
-            解压 Windows zip 后运行 `Picasa.AwA.exe`，可传入文件夹或图片路径。
+            解压 Windows zip 后运行 `Picasa.AwA.exe`；Linux 解压后运行 `./Picasa.AwA`；macOS 解压后打开 `Picasa.AwA.app`。均可传入文件夹或图片路径。
 
             ### 在线体验
             - GitHub Pages 项目主页：https://startewho.github.io/Picasa.AwA/
             - 浏览器版本支持 JPEG、PNG/APNG、WebP、GIF、TIFF、BMP、ICO/CUR、QOI、Netpbm、JPEG 2000、JBIG2、HEIC 等格式；图片只在浏览器本地解码，不会上传到服务器。
-            - 浏览器无法直接读取本地文件夹，请点击“选择图片”（单个文件上限约 256 MB，实际受浏览器可用内存限制）；关闭页面后最近查看/收藏/主题等记录不会保留（与桌面版不同）。
+            - 浏览器无法直接读取任意本地路径，请用“打开文件夹”（webkitdirectory 文件夹选择）或“选择图片文件”；单文件读取上限约 256 MB，关闭页面后最近/收藏/主题等记录不会保留。
 
             ### 说明
+            - macOS 应用包为 ad-hoc 签名、未做 Apple 公证；首次打开如被 Gatekeeper 拦截，可右键“打开”，或执行 `xattr -dr com.apple.quarantine Picasa.AwA.app`。
+            - Linux 版本需要桌面环境（X11 或 Wayland）及常见字体；无显示环境可加 `--software` 使用软件渲染。
+            - iOS 产物未签名，不包含任何 Apple 签名证书；请使用自己的证书签名后安装，或通过 AltStore/Sideloadly 等工具侧载。
             - Android 按 ABI 分开打包：`android-arm64` 仅包含 `lib/arm64-v8a/libPicasa.AwA.Android.so`，`android-x64` 仅包含 `lib/x86_64/libPicasa.AwA.Android.so`。
             - Android 构建默认使用 .NET Android 调试签名；若仓库配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` secrets，则使用发布签名。
             - HEIC/HEVC 解码受专利约束，详见仓库 README；可通过 `-p:EnableHeif=false` 关闭后自行构建。
-            - Android 端尚未在真机/模拟器上完成实机验收，请以实际设备测试结果为准。
+            - 移动端（Android/iOS）尚未在真机/模拟器上完成实机验收，请以实际设备测试结果为准。
           files: |
             dist/*.zip
+            dist/*.tar.gz
             dist/*.apk
+            dist/*.ipa
             dist/SHA256SUMS.txt

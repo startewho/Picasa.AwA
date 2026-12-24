@@ -40,6 +40,7 @@ internal sealed class LibraryTopBar : Component
             Class = "topbar",
             Children =
             [
+                new TitleBarInset(),
                 Ui.IconButton(ArcIcons.Menu, "文件夹与图库", _ => store.SidebarOpen.Value = true, size: "20px", extraClass: "mobile-only"),
                 new Div
                 {

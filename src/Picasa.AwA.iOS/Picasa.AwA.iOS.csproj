@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- .NET iOS head: AwAUI.iOS.App 0.3.10 ships net10.0-ios26.0 assets; Release uses .NET iOS full AOT. -->
+    <TargetFramework>net10.0-ios26.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.picasaawa.viewer</ApplicationId>
+    <ApplicationTitle>Picasa.AwA</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RootNamespace>Picasa.AwA.iOS</RootNamespace>
+    <AssemblyName>Picasa.AwA.iOS</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Picasa.AwA.App/Picasa.AwA.App.csproj" />
+    <PackageReference Include="AwAUI.iOS.App" Version="$(AwAuiVersion)" />
+    <PackageReference Include="AwAUI.DevTools" Version="$(AwAuiVersion)" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+</Project>
