@@ -2,6 +2,12 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.17 底部预览带滚轮切换图片
+
+- **胶片带滚轮切图**：鼠标悬停在底部缩略图预览带时，垂直滚轮向下切换下一张、向上切换上一张；横向滚轮/触控板手势仍用于平移预览带。
+- 滚轮增量累积（阈值 50 逻辑像素），支持高精度触控板平滑滚动；方向反转或停顿超过 450ms 清零；忽略系统惯性阶段（`MomentumPhase`）避免松手后连续跳图。
+- 新增 xUnit `Filmstrip_mouse_wheel_switches_previous_and_next_image` 覆盖向下/向上切换与回退。
+
 ## v0.16 桌面拖放修复、文件所在文件夹浏览、子文件夹设置与浏览器拖放
 
 - **桌面拖放修复**：`Picasa.AwA.Desktop` 入口补上 `[STAThread]`，使 Win32 OLE 拖放目标能够完成 `OleInitialize` / `RegisterDragDrop`；拖入文件夹与图片文件均可用，并保留拖放覆盖层。

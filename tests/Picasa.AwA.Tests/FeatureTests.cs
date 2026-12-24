@@ -816,6 +816,33 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Filmstrip_mouse_wheel_switches_previous_and_next_image()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "filmstrip-canvas") is not null && ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
+        var store = StoreOf(s);
+        int initial = store.ActiveIndex.Peek();
+        string initialTitle = ByClass(s, "file-title")?.TextContent ?? "";
+        var canvas = ByClass(s, "filmstrip-canvas")!;
+        var rect = canvas.GetBoundingClientRect();
+        var position = new Point(rect.Center.X, rect.Center.Y);
+
+        s.Window.WheelNotches(position, 1f);
+        Assert.True(PumpUntil(s, () => store.ActiveIndex.Peek() == initial + 1 && (ByClass(s, "file-title")?.TextContent ?? "") != initialTitle, 12000),
+            "wheel down did not switch to the next image");
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+
+        s.Window.WheelNotches(position, -1f);
+        Assert.True(PumpUntil(s, () => store.ActiveIndex.Peek() == initial && ByClass(s, "file-title")?.TextContent == initialTitle, 12000),
+            "wheel up did not switch back to the previous image");
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Recycle_bin_moves_file_to_trash_on_unix()
     {
         if (OperatingSystem.IsWindows()) return;

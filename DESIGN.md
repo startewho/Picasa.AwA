@@ -944,3 +944,11 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
   - `PicasaShell.PickDropEffect` 在浏览器对 `AppStore.CanAcceptDrop(data)` 的文件类数据把 `effectAllowed=none` 的合成拖放视为 Copy，保证测试与受限浏览器也能通过 C# 接受拖放。
   - `tools/browser-smoke.mjs` 在原有文件夹上传冒烟后新增真实 `DataTransfer` 文件拖放验证。
 - **验证**：xUnit `FeatureTests` 新增 3 个用例（子文件夹扫描/自动刷新/持久化、启动文件载入同目录并选中目标且可翻页、设置页开关），全部 46 个测试通过；浏览器 Release 发布后 `tools/browser-smoke.mjs` 通过文件夹上传 + 真实 `DataTransfer` 文件拖放；旧式文件/目录合成拖放测试同时通过。
+
+---
+
+## 22. v0.17 底部预览带滚轮切换图片
+
+- **`Filmstrip.OnWheel`**：垂直滚轮不再横向滚动胶片带，改为在预览带内切换活动图片：`WheelEvent.DeltaY > 0`（向下）调用 `_store.Next()`，`< 0`（向上）调用 `_store.Previous()`；活动项更新后仍由既有 `UseEffect(_activeIndex)` 触发平滑居中与缩略图加载。`e.PreventDefault()` 阻止页面/外层默认滚动。
+- **增量化与触控板友好**：累积 `_wheelAccum`，达到 `WheelSwitchThreshold = 50` 逻辑像素触发一次切换并清零；方向反转或与上次事件间隔超过 450ms 清零；忽略 `MomentumPhase != None` 的惯性阶段，避免触控板松手后连续跳图。横向手势（`|DeltaX| > |DeltaY|`）保留原有 `ScrollTo` 平移预览带能力。重置条目列表、指针按下时同步清零累积量。
+- **验证**：新增 `Filmstrip_mouse_wheel_switches_previous_and_next_image`（Headless 平台 `HeadlessWindow.WheelNotches` 向下/向上各一格），确认下一张与回退到原图。

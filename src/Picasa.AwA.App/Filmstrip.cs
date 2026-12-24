@@ -52,6 +52,9 @@ internal sealed class Filmstrip : Component
     private int _downIndex = -1;
     private int _lastLoadFirst = -1;
     private int _lastLoadLast = -2;
+    private double _wheelAccum;
+    private TimeSpan _lastWheelTime = TimeSpan.MinValue;
+    private const double WheelSwitchThreshold = 50;
 
     private struct ScrollSample
     {
@@ -173,6 +176,8 @@ internal sealed class Filmstrip : Component
         _downIndex = -1;
         _dragPointer = -1;
         _moved = false;
+        _wheelAccum = 0;
+        _lastWheelTime = TimeSpan.MinValue;
         if (_hasLayout) CenterOnActive(animate: false);
         LoadVisible(force: true);
         InvalidateStrip();
@@ -374,6 +379,7 @@ internal sealed class Filmstrip : Component
         var rect = _surface.GetBoundingClientRect();
         _downIndex = HitTest(e.Position.X - rect.Left);
         _dragPointer = e.PointerId;
+        _wheelAccum = 0;
         _downX = e.Position.X;
         _downScrollX = _scrollX;
         _moved = false;
@@ -431,15 +437,39 @@ internal sealed class Filmstrip : Component
 
     private void OnWheel(WheelEvent e)
     {
-        if (_entries.Count == 0 || !_hasLayout) return;
-        double delta = Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY) ? e.DeltaX : e.DeltaY;
-        if (delta == 0) return;
-        CancelFling();
-        CancelCenter();
-        ScrollTo(_scrollX + delta);
-        LoadVisible();
-        InvalidateStrip();
+        if (_entries.Count == 0 || !_hasLayout || _store is null) return;
         e.PreventDefault();
+        // Fling momentum would otherwise keep switching images after the fingers leave a trackpad.
+        if (e.MomentumPhase != ScrollPhase.None) return;
+
+        // Horizontal wheel/trackpad gestures still pan the strip itself.
+        if (Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY))
+        {
+            double horizontal = e.DeltaX;
+            if (Math.Abs(horizontal) < 0.01) return;
+            CancelFling();
+            CancelCenter();
+            _wheelAccum = 0;
+            ScrollTo(_scrollX + horizontal);
+            LoadVisible();
+            InvalidateStrip();
+            return;
+        }
+
+        double delta = e.DeltaY;
+        if (Math.Abs(delta) < 0.01) return;
+        CancelFling();
+        if (_lastWheelTime != TimeSpan.MinValue && e.Timestamp > _lastWheelTime &&
+            e.Timestamp - _lastWheelTime > TimeSpan.FromMilliseconds(450))
+            _wheelAccum = 0;
+        _lastWheelTime = e.Timestamp;
+        if ((_wheelAccum > 0 && delta < 0) || (_wheelAccum < 0 && delta > 0)) _wheelAccum = 0;
+        _wheelAccum += delta;
+        if (Math.Abs(_wheelAccum) < WheelSwitchThreshold) return;
+        bool forward = _wheelAccum > 0;
+        _wheelAccum = 0;
+        if (forward) _store.Next();
+        else _store.Previous();
     }
 
     private void AddSample(TimeSpan time, double x)
