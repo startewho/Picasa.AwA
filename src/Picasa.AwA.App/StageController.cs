@@ -526,7 +526,12 @@ public sealed class StageController
             }
         }
         Invalidate();
-        if (!preserveView) NotifyZoom(force: true);
+        if (!preserveView)
+        {
+            // Before the first viewport measurement the fit transform is applied on the next paint; avoid reporting
+            // a stale zoom percentage for one frame.
+            if (_hasViewport) NotifyZoom(force: true);
+        }
         else RequestDetailIfNeeded();
     }
 
@@ -950,6 +955,18 @@ public sealed class StageController
                 }
                 ScheduleZoomNotification();
             }
+        }
+        else if (_hasViewport && _needsFit)
+        {
+            // Fit was requested while the viewport stayed the same (e.g. placeholder replaced by SetEmpty):
+            // apply it before the first paint so the image never appears at a stale transform.
+            RecalculateScales();
+            _transform = _fitMode
+                ? ComputeFitTransform()
+                : ViewportMath.Constrain(_transform, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
+            _needsFit = false;
+            if (!_zoomAnimating) _zoomTarget = _transform;
+            ScheduleZoomNotification();
         }
 
         // While the next image decodes, keep the previous image on screen instead of flashing the background.

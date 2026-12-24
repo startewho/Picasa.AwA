@@ -865,8 +865,9 @@ public sealed class AppStore
         ActiveExif.Value = entries[index].Exif;
         TrackRecent(item);
 
-        var placeholder = _thumbnails.TryGetCached(item, AppLimits.StripThumbEdge) ?? _thumbnails.TryGetCached(item, AppLimits.GridThumbEdge);
-        Stage.SetEmpty(placeholder);
+        // Do not flash a thumbnail placeholder here: while switching, StageController keeps the outgoing image on
+        // screen until the new decode finishes; on first open the stage shows its loading state and then the fitted image.
+        Stage.SetEmpty();
 
         _ = Task.Run(async () =>
         {

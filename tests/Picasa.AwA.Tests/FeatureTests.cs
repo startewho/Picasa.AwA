@@ -428,6 +428,30 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Opening_image_does_not_flash_a_small_placeholder_before_fit()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+        Pump(s, 6); // let grid thumbnails populate the cache
+        var store = StoreOf(s);
+        var entries = store.Entries.Peek();
+        int index = -1;
+        for (int i = 0; i < entries.Count; i++)
+            if (entries[i].Item.Name == "b-photo.jpg") { index = i; break; }
+        Assert.True(index >= 0);
+        store.EnterViewer(index);
+        // EnterViewer loads synchronously up to starting the background decode: no thumbnail placeholder may be on the stage.
+        Assert.False(store.Stage.IsPlaceholder);
+        Assert.Null(store.Stage.Bitmap);
+        Assert.True(PumpUntil(s, () => store.Stage.HasImage && !store.Stage.IsTransitionActive && store.Phase.Peek() == DocumentPhase.Ready, 12000));
+        Assert.True(store.Stage.IsFitMode);
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Switching_images_animates_slide_and_releases_outgoing_frame()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
