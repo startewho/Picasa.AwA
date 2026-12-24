@@ -62,10 +62,16 @@
 - 手机：点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
 
 ### 浏览器版本（WASM）
-- 通过 `AwAUI.Browser.App` 的 `BrowserAppBuilder` 启动，使用浏览器 `Platform.Files`（`<input type=file>`）多选本地图片；无本地路径的文件经 `OpenReadAsync` 内存流交给共享 `ImageCodecService` 解码，格式支持与桌面一致。
-- 已在 Edge headless 实测 14 个样本：JPEG、PNG、WebP、TIFF（单页与 3 页）、QOI、BMP、Netpbm PGM、GIF 动图、HEIC、24 MP JPEG（按移动预算降采样到预览级）、损坏 JPEG 错误卡片；同时验证亮/暗主题切换、信息面板、胶片带、键盘导航与 `?renderer=software` 软件渲染回退。
-- 浏览器没有文件夹选择器：`AppStore.CanPickFolder` 对 Browser 返回 `false`，顶栏/空状态/侧栏入口与 `Ctrl+O` 自动显示或回退为“选择图片”；`OpenFolderPickerAsync` 也会兜底调用文件选择器。浏览器不渲染桌面窗口三键，自定义标题栏退化为普通顶栏。
-- 浏览器端跳过磁盘缩略图缓存与 `lists.txt` 持久化（关闭页面后最近/收藏/主题记录不保留，侧栏有提示）；收藏与最近查看在当前页面会话内按临时 item id 正常工作；缩略图 LRU 64 条、单并发解码，打开图片沿用移动端 3 MP 预览 / 8 MP 完整预算。
+- 通过 `AwAUI.Browser.App` 的 `BrowserAppBuilder` 启动，支持两种本地打开方式：
+  - **打开文件夹**：`BrowserFolderPicker` 通过 `<input type="file" webkitdirectory multiple>` 做“文件夹上传”选择目录，递归取得子文件夹内全部文件（`webkitRelativePath`），在共享 `AppStore` 中按 `FormatCatalog` 过滤图片并映射为 `LibrarySource.Folder` 图库（文件夹名为标题，信息面板“位置”显示 `album/sub/xxx` 相对路径）。`<input webkitdirectory>` 在浏览器中只读取本地文件引用，不发起网络上传。
+  - **选择图片文件**：使用浏览器 `Platform.Files`（`<input type=file>`）多选本地图片。
+  - 两种方式都没有真实本地路径，选中文件在 JS 侧保留 `File` 句柄，解码时经 `OpenReadAsync` 按需读入 WASM 内存并交给共享 `ImageCodecService`，格式支持与桌面一致。
+- 已在 Edge headless 实测：
+  - 14 个单文件样本（JPEG、PNG、WebP、TIFF 单页与 3 页、QOI、BMP、Netpbm PGM、GIF 动图、HEIC、24 MP JPEG、损坏 JPEG 错误卡片）；
+  - **文件夹上传**：选择含子目录的 `album` 文件夹（`01-sunset.jpg`、`07-lagoon.jpg`、`sub/03-forest.png`、`sub/10-broken.jpg`、`sub/13-mangrove.heic` 及应被忽略的 `readme.txt`），正确加载 5 张图片、忽略非图片文件，子目录 HEIC 可打开并在信息面板显示 `album/sub/13-mangrove.heic`；
+  - 亮/暗主题切换、信息面板、胶片带、键盘导航、会话内收藏/最近查看与 `?renderer=software` 软件渲染回退均正常，控制台 0 错误。
+- 浏览器端通过 `BrowserFileBridge`（共享 App 定义的静态钩子）注册 JS 文件夹选择器；`wwwroot/picasa-browser.js` 导出 `pickFolder` / `readFile`，C# 侧 `BrowserFolderPicker` 用 `JSImport` 调用（需 `AllowUnsafeBlocks=true`，单文件上限 256 MB）。不支持 `webkitdirectory` 的浏览器会自动降级为普通多选文件（相对路径回退为文件名）。浏览器不渲染桌面窗口三键，自定义标题栏退化为普通顶栏。
+- 浏览器端跳过磁盘缩略图缓存与 `lists.txt` 持久化（关闭页面后最近/收藏/主题记录不保留，侧栏有提示）；收藏与最近查看在当前页面会话内按临时 item id 正常工作（文件夹图片使用 `folder:<folder>/<relativePath>` 稳定 id，会话内重新选择同一文件夹仍可命中收藏）；缩略图 LRU 64 条、单并发解码，打开图片沿用移动端 3 MP 预览 / 8 MP 完整预算。
 - `wwwroot/index.html` 内联启动脚本只负责加载 WebAssembly 运行时并在启动完成后移除加载遮罩；全部 UI 仍由 AwAUI 在 `<canvas id="app">` 上绘制。内嵌 Noto Sans 拉丁字体，中文字形在首次缺字时按需加载 `fonts/NotoSansSC-Regular.otf`（GB2312 常用字 + UI 用字子集，OFL 许可，见 `fonts/OFL.txt`）。
 - 所有静态资源使用相对路径，可直接部署到 GitHub Pages 项目子路径 `/Picasa.AwA/`；`wwwroot/.nojekyll` 防止下划线目录（`_framework` / `_content`）被 Jekyll 忽略。
 
@@ -140,7 +146,7 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 # python -m http.server 8080 --directory artifacts/publish/browser-wasm/wwwroot
 # 打开 http://localhost:8080/ （可加 ?renderer=software 强制软件渲染）
 ```
-- 产物 `wwwroot` 约 28 MB（包含 `.br` / `.gz` 预压缩文件；去除预压缩文件后约 15 MB，其中中文字体子集约 2.8 MB），包含 `index.html`、`favicon.png`、`.nojekyll`、`_framework/`、`_content/`、`fonts/`。
+- 产物 `wwwroot` 约 28 MB（包含 `.br` / `.gz` 预压缩文件；去除预压缩文件后约 15 MB，其中中文字体子集约 2.8 MB），包含 `index.html`、`picasa-browser.js`、`favicon.png`、`.nojekyll`、`_framework/`、`_content/`、`fonts/`。
 - 相对路径设计支持部署到任意子路径；GitHub Pages 项目主页地址为 <https://startewho.github.io/Picasa.AwA/>。
 - 默认不启用 WASM AOT（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载）；Release 发布输出无优化警告属预期。
 
@@ -206,7 +212,7 @@ dotnet run --project tools/Picasa.AwA.Preview -- --folder C:\Temp\picasa-samples
 - **AVIF**：SimdCodecs 源码主干已有解码器，但 NuGet `2.1.0` 门面尚未包含，本版本未启用。
 - **色彩/HDR**：尚未执行完整 ICC 色彩管理，按解码后的 RGB 数值显示并在信息面板提示；HDR 统一做 SDR 色调映射，不支持 HDR 输出。
 - **超大图**：当前采用“预览/完整两级预算 + 2 的幂缩放 + 整幅解码”策略，尚未实现 512px 瓦片金字塔与窗口区域按需解码；超过完整预算（桌面 24 MP / 移动 8 MP）的图片在 100% 时仍会被降采样。
-- **浏览器版本限制**：浏览器无法直接打开本地文件夹，请用“选择图片”多选；受 AwAUI `BrowserStorageFile.OpenReadAsync` 实现限制，单个文件上限 256 MB，且每次读取/解码会完整读入浏览器内存（WASM 32 位地址空间）；关闭页面后收藏/最近/主题不持久化（会话内收藏与最近查看正常）；WebDAV/本地文件 URL 等未支持。首次加载与中文字体按需下载需联网（或自托管 `wwwroot`）；真实 Firefox/Safari/移动端真机与 WASM AOT 仍待进一步验证（本机用 Edge headless 验证了 Chromium 内核、子路径部署与软件渲染 fallback）。
+- **浏览器版本限制**：浏览器不能访问任意本地磁盘路径；文件夹浏览通过浏览器安全的“文件夹上传”选择器（`<input webkitdirectory>`）一次性读取所选目录及其子目录，无法像桌面那样记住/自动恢复上次文件夹、监听磁盘变化或直接打开任意路径（File System Access API 目录句柄未接入）。受 AwAUI 浏览器存储与自定义读取上限限制，单个文件上限 256 MB，且每次读取/解码会完整读入浏览器内存（WASM 32 位地址空间）；关闭页面后收藏/最近/主题不持久化（会话内收藏与最近查看正常）；WebDAV/本地文件 URL 等未支持。首次加载与中文字体按需下载需联网（或自托管 `wwwroot`）；真实 Firefox/Safari/移动端真机与 WASM AOT 仍待进一步验证（本机用 Edge headless 验证了 Chromium 内核、文件夹上传、子路径部署与软件渲染 fallback）。
 - 尚未实现：多选/范围选择、右键菜单、复制到剪贴板、回收站、幻灯片、拖放打开、双指捏合、WIC/Magick 可选扩展 Provider、面向 100 MP 级超大图的磁盘瓦片缓存。
 - Android 完成了 NativeAOT 构建/发布验证（arm64 与 x64 分开打包，APK 仅含对应 ABI 的原生 `.so` 与启动图标），但 **尚未在真机或模拟器上运行验证**。
 - Windows ARM64 已配置 NativeAOT 发布命令与 GitHub Actions 构建（自动补齐 MSVC ARM64 工具），本机因未安装 ARM64 工具链未产出本地 ARM64 exe。

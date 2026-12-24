@@ -8,6 +8,8 @@ public static class Program
 {
     public static Task<int> Main(string[] args)
     {
+        // Folder picking uses <input webkitdirectory> (AwAUI's browser StorageProvider has no folder picker).
+        BrowserFileBridge.PickFolderAsync = BrowserFolderPicker.PickAsync;
         var builder = BrowserAppBuilder.Create()
             // On-demand CJK fallback font for the Chinese UI labels (bundled under wwwroot/fonts).
             .UseFallbackFont("fonts/NotoSansSC-Regular.otf");

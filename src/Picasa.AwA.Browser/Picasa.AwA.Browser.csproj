@@ -8,6 +8,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
+    <!-- Required by the JSImport source generator for the folder picker interop. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

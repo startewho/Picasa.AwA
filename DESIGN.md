@@ -95,22 +95,27 @@
 
 ### 0.12 浏览器 WebAssembly 版本与 GitHub Pages（v0.5）
 
-- **工程**：新增 `src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj`（`Microsoft.NET.Sdk.WebAssembly`、`net10.0-browser`、`AwAUI.Browser.App 0.3.10`、`AwAUI.DevTools` 仅 Debug），引用共享 `Picasa.AwA.App`；加入 `Picasa.AwA.slnx`。`Program.cs` 使用 `BrowserAppBuilder.Create().UseFallbackFont("fonts/NotoSansSC-Regular.otf").RunApplicationAsync(new PicasaApplication(), args)`，与桌面/Android 共用同一 `PicasaApplication` / `PicasaShell` / `AppStore` / 解码管线。Release 不启用 `RunAOTCompilation`（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载；构建日志的无优化警告属预期）。
-- **静态壳与资源**：`wwwroot/index.html` 仅作启动壳（内联 ES module 调用 `createAwAuiRuntime` → `runMain`，加载遮罩在挂载完成后移除，页面 UI 全部由 AwAUI 在 `<canvas id="app">` 绘制）；`favicon.png` 复用 `assets/app-icon-64.png`；`.nojekyll` 防止 `_framework` / `_content` 被 GitHub Pages Jekyll 忽略。中文字体使用 `fontTools` 从 Noto Sans CJK SC 裁剪的 GB2312 常用字 + 界面文字子集（2.8 MB OTF，`AwAUI.Browser.App` 在首次缺字时按需下载，`wwwroot/fonts/OFL.txt` 附带 SIL OFL 1.1 许可；启动时先用内嵌 Noto Sans 拉丁字体绘制首帧）。
+- **工程**：新增 `src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj`（`Microsoft.NET.Sdk.WebAssembly`、`net10.0-browser`、`AwAUI.Browser.App 0.3.10`、`AwAUI.DevTools` 仅 Debug、`AllowUnsafeBlocks=true` 供 `JSImport` 源生成器使用），引用共享 `Picasa.AwA.App`；加入 `Picasa.AwA.slnx`。`Program.cs` 先注册 `BrowserFileBridge.PickFolderAsync = BrowserFolderPicker.PickAsync`，再用 `BrowserAppBuilder.Create().UseFallbackFont("fonts/NotoSansSC-Regular.otf").RunApplicationAsync(new PicasaApplication(), args)`，与桌面/Android 共用同一 `PicasaApplication` / `PicasaShell` / `AppStore` / 解码管线。Release 不启用 `RunAOTCompilation`（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载；构建日志的无优化警告属预期）。
+- **静态壳与资源**：`wwwroot/index.html` 仅作启动壳（内联 ES module 调用 `createAwAuiRuntime` → `runMain`，加载遮罩在挂载完成后移除，页面 UI 全部由 AwAUI 在 `<canvas id="app">` 绘制）；`wwwroot/picasa-browser.js` 是文件夹选择 JS 模块（`pickFolder` / `readFile`，经 `JSHost.ImportAsync("picasa-browser", "../picasa-browser.js")` 加载）；`favicon.png` 复用 `assets/app-icon-64.png`；`.nojekyll` 防止 `_framework` / `_content` 被 GitHub Pages Jekyll 忽略。中文字体使用 `fontTools` 从 Noto Sans CJK SC 裁剪的 GB2312 常用字 + 界面文字子集（2.8 MB OTF，`AwAUI.Browser.App` 在首次缺字时按需下载，`wwwroot/fonts/OFL.txt` 附带 SIL OFL 1.1 许可；启动时先用内嵌 Noto Sans 拉丁字体绘制首帧）。
+- **浏览器文件夹上传（`BrowserFolderPicker` + `BrowserFileBridge`）**：
+  - 浏览器无法暴露真实目录路径，AwAUI `BrowserStorageProvider.OpenFolderAsync` 也始终返回 `null`。浏览器头通过 `<input type="file" webkitdirectory multiple>` 打开浏览器的“文件夹上传”选择器，递归枚举所选目录及子文件夹（读取 `webkitRelativePath`），不发起任何网络上传；JS 将每个 `File` 对象保存在模块内 `Map<id, File>`，返回 `id / name / relativePath / size / lastModified` 元数据记录（`\u001f` / `\n` 分隔 + `encodeURIComponent`，避免 JSON 反射）。
+  - C# 侧 `BrowserFolderPicker` 使用 `JSImport("pickFolder", "picasa-browser")` 与 `JSImport("readFile", "picasa-browser")`；`OpenReadAsync` 分配 `byte[]`、`GCHandle` 固定后让 JS `file.arrayBuffer()` 复制到 WASM 线性内存，再返回 `MemoryStream`，单文件上限 256 MB，与 AwAUI `BrowserStorageFile` 策略一致。
+  - 共享 App 定义 `BrowserFileBridge`（`PickFolderAsync` 钩子与 `SupportsFolderPick`）和 `BrowserPickedFile` / `BrowserFolderPick` 模型；`AppStore.CanPickFolder` 在 Browser 返回 `SupportsFolderPick`，`OpenFolderPickerAsync` 在 Browser 走 `OpenBrowserFolderAsync`：按 `FormatCatalog` 过滤非图片扩展名，映射 `MediaItem`（`Id = folder:<title>/<relativePath>`，`Location = relativePath`，`ModifiedUtc` 取文件 `lastModified`，`FilePath = null`，`OpenReadAsync` 按需读取），以 `LibrarySource.Folder`、文件夹名为标题加载到图库（`FolderPath` 为空，侧栏“当前文件夹”仍可查看/计数）；未注册钩子或浏览器不支持 `webkitdirectory` 时自动降级为普通多选文件选择。
 - **共享 App 的浏览器适配**（均以 `OperatingSystem.IsBrowser()` 判断，不引入单独 UI 分支）：
   - 内存档位归入移动端：预览 3 MP / 完整 8 MP / 动画 1.5 MP，缩略图 LRU 64 条、并发 1；
-  - `AppStore.CanPickFolder(platform)` 在 Browser 返回 `false`（AwAUI `BrowserStorageProvider` 默认 `Capabilities=All`，但 `OpenFolderAsync` 实际返回 `null`）；`OpenFolderPickerAsync` 入口直接回退 `OpenFilesPickerAsync`，`LibraryTopBar` / `LibrarySidebar` / `EmptyLibraryState` / `Ctrl+O` 相应显示“选择图片”；
-  - `LoadInitialAsync` 跳过自动扫描本地“图片”目录；`GetQuickFolders` 返回空；`ConfigureStorage` 跳过磁盘缩略图缓存与 `lists.txt`（关闭页面后最近/收藏/主题不持久化，侧栏提示），`Platform.Paths` 异常时仍回退应用主题；`AppStore.StorageKeyOf` 对无 `FilePath` 的浏览器图片使用临时 item id，`_sessionItems` 让收藏/最近查看在当前页面会话内可用；`WindowControls` 在 Browser 返回空 `Fragment`；
-  - 选中图片经 `BrowserStorageFile.OpenReadAsync`（内部 `<input type=file>` + Emscripten 堆拷贝，单文件上限 256 MB）转为内存流，`MediaItem.OpenReadAsync` 交给共享 `ImageCodecService`；`ThumbnailService` 与解码预算自动按移动端档位工作。
+  - 顶栏/空状态/侧栏/`Ctrl+O` 通过 `CanPickFolder` 统一展示“打开文件夹”和“选择图片文件”；
+  - `LoadInitialAsync` 跳过自动扫描本地“图片”目录；`GetQuickFolders` 返回空；`ConfigureStorage` 跳过磁盘缩略图缓存与 `lists.txt`（关闭页面后最近/收藏/主题不持久化，侧栏提示），`Platform.Paths` 异常时仍回退应用主题；`AppStore.StorageKeyOf` 对无 `FilePath` 的浏览器图片使用临时 item id（文件夹图片为相对路径稳定 id），`_sessionItems` 让收藏/最近查看在当前页面会话内可用；`WindowControls` 在 Browser 返回空 `Fragment`；
+  - 单文件选择经 `BrowserStorageFile.OpenReadAsync`（AwAUI 内部 `<input type=file>` + Emscripten 堆拷贝，单文件上限 256 MB）转为内存流；文件夹文件经 `BrowserFolderPicker.OpenReadAsync`；两者最终都通过 `MediaItem.OpenReadAsync` 交给共享 `ImageCodecService`；`ThumbnailService` 与解码预算自动按移动端档位工作。
 - **验证（Edge headless + Playwright，发布产物托管在 `/Picasa.AwA/` 项目子路径）**：
-  - 本地启动约 2.4 s；空状态、侧栏底部与顶栏均正确显示“选择图片”；
+  - 本地启动约 2.4 s；空状态/侧栏底部/顶栏正确显示“打开文件夹”与“选择图片文件”；
   - 多选 14 个样本全部完成扫描与缩略图：JPEG、PNG、WebP、TIFF（单页 + 3 页）、QOI、BMP、Netpbm PGM、GIF 动图、HEIC、24 MP JPEG（3 MP 预览档降采样并提示）、损坏 JPEG 错误卡片；信息面板、胶片带、键盘 `←/→`/`Esc`、亮/暗主题切换均正常；
+  - **文件夹上传**：Playwright 将 `album` 目录传给 `webkitdirectory` 文件选择器，加载 `01-sunset.jpg`、`07-lagoon.jpg`、`sub/03-forest.png`、`sub/10-broken.jpg`、`sub/13-mangrove.heic` 共 5 张，忽略 `readme.txt`；文件夹标题为 `album`，子目录 HEIC 打开成功且信息面板显示位置 `album/sub/13-mangrove.heic`，控制台 0 错误；
   - 390×844 @2x 移动视口响应式正常；`?renderer=software` 软件渲染回退正常；控制台 0 错误（补齐 `favicon.png` 后消除唯一 404）。验证脚本仅本地使用，未引入仓库依赖。
 - **CI / 部署**：
   - `.github/workflows/release.yml` 新增 `browser-wasm` job（`ubuntu-latest`，.NET 10+11，`dotnet publish src/Picasa.AwA.Browser -c Release` + `zip`）产出 `Picasa.AwA-<version>-web-wasm.zip`；`release` job `needs` 加入该 job；`SHA256SUMS.txt` 改为 `find ... ! -name SHA256SUMS.txt` 避免把校验文件自身计入。
   - 新增 `.github/workflows/pages.yml`：push 到 `master` / `main` 或手动触发 → Release 发布 Browser → 校验 `wwwroot` 关键文件 → `actions/configure-pages@v5` → `actions/upload-pages-artifact@v3` → `actions/deploy-pages@v4`；权限 `contents: read` / `pages: write` / `id-token: write`，concurrency `pages`。访问地址 <https://startewho.github.io/Picasa.AwA/>。首次需在仓库 Settings → Pages 将 Source 设为 **GitHub Actions**（当前 `has_pages=false`，`configure-pages` 自动启用需要额外 PAT，默认 `GITHUB_TOKEN` 无权限）。
   - 本地产物：`artifacts/publish/browser-wasm/wwwroot`（约 28 MB，含 `.br`/`.gz` 预压缩）；文档截图新增 `docs/screenshots/wasm-library.png`、`wasm-heic-info.png`、`wasm-mobile-viewer.png`。
-- **已知限制**：浏览器无文件夹选择器/本地路径，最近/收藏/主题不跨刷新持久化（会话内可用）；单文件 ≤ 256 MB 且每次解码整文件读入内存；默认非 AOT 解释执行 WASM；Firefox/Safari/移动真机与 WASM AOT 尚未验证。
+- **已知限制**：浏览器不能访问任意本地路径或持久目录句柄，文件夹通过 `webkitdirectory` 上传式选择器一次性读取（递归包含子目录，无法自动恢复上次目录/监听磁盘变化）；最近/收藏/主题不跨刷新持久化（会话内可用）；单文件 ≤ 256 MB 且每次解码整文件读入内存；默认非 AOT 解释执行 WASM；Firefox/Safari/移动真机与 WASM AOT 尚未验证。
 
 ---
 

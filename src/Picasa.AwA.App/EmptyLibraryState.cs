@@ -33,7 +33,7 @@ internal sealed class EmptyLibraryState : Component
                 if (browser)
                 {
                     title = "开始在线看图";
-                    desc = "选择本地图片，解码与查看全部在浏览器内完成，图片不会上传到服务器。";
+                    desc = "选择本地文件夹或图片，解码与查看全部在浏览器内完成，图片不会上传到服务器。";
                 }
                 else
                 {

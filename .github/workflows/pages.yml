@@ -37,6 +37,7 @@ jobs:
       - name: Verify published web root
         run: |
           test -f out/browser/wwwroot/index.html
+          test -f out/browser/wwwroot/picasa-browser.js
           test -f out/browser/wwwroot/.nojekyll
           test -f out/browser/wwwroot/favicon.png
           test -d out/browser/wwwroot/_framework

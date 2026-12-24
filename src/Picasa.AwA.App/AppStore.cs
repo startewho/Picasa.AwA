@@ -529,8 +529,9 @@ public sealed class AppStore
     /// <summary>True when the platform file picker can pick a folder (false in most browsers).</summary>
     public static bool CanPickFolder(PlatformServices platform)
     {
-        // The browser storage provider reports All capabilities but OpenFolderAsync is a no-op.
-        if (OperatingSystem.IsBrowser()) return false;
+        // AwAUI's browser StorageProvider reports All capabilities but OpenFolderAsync is a no-op;
+        // the browser head instead registers a <input webkitdirectory> folder-upload picker.
+        if (OperatingSystem.IsBrowser()) return BrowserFileBridge.SupportsFolderPick;
         try { return platform.Files.IsSupported && (platform.Files.Capabilities & FilePickerCapabilities.OpenFolder) != 0; }
         catch { return false; }
     }
@@ -605,8 +606,57 @@ public sealed class AppStore
         return filter;
     }
 
+    private async Task OpenBrowserFolderAsync()
+    {
+        if (BrowserFileBridge.PickFolderAsync is not { } pick)
+        {
+            return;
+        }
+        try
+        {
+            var picked = await pick().ConfigureAwait(false);
+            if (picked is null) return;
+            var items = new List<MediaItem>();
+            foreach (var file in picked.Files)
+            {
+                var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
+                if (!FormatCatalog.IsKnownExtension(ext)) continue;
+                var title = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
+                items.Add(new MediaItem
+                {
+                    Id = "folder:" + title + "/" + file.RelativePath.Replace('\\', '/'),
+                    Name = file.Name,
+                    Location = file.RelativePath,
+                    FilePath = null,
+                    Extension = ext,
+                    SizeBytes = Math.Max(0, file.SizeBytes),
+                    ModifiedUtc = file.ModifiedUtc,
+                    FolderName = title,
+                    OpenReadAsync = file.OpenReadAsync,
+                    CanDelete = false,
+                });
+            }
+            var folderTitle = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
+            Post(() => _ = LoadItemsAsync(items, LibrarySource.Folder, folderTitle, null, false));
+        }
+        catch (Exception ex)
+        {
+            Toast("打开文件夹失败：" + Short(ex.Message, 80));
+        }
+    }
+
     public async Task OpenFolderPickerAsync(PlatformServices platform)
     {
+        if (OperatingSystem.IsBrowser())
+        {
+            if (BrowserFileBridge.SupportsFolderPick)
+            {
+                await OpenBrowserFolderAsync().ConfigureAwait(false);
+                return;
+            }
+            await OpenFilesPickerAsync(platform).ConfigureAwait(false);
+            return;
+        }
         if (!CanPickFolder(platform))
         {
             await OpenFilesPickerAsync(platform).ConfigureAwait(false);
