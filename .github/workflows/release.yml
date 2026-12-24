@@ -96,8 +96,14 @@ jobs:
       - name: Smoke test (win-x64 only)
         if: matrix.rid == 'win-x64'
         run: |
-          & .\out\desktop\Picasa.AwA.exe --software --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "Desktop smoke test failed with exit code $LASTEXITCODE" }
+          # WinExe GUI apps are not awaited by PowerShell's call operator (&), so use Start-Process -Wait.
+          $proc = Start-Process -FilePath '.\out\desktop\Picasa.AwA.exe' -ArgumentList @('--software', '--smoke-test') -PassThru
+          if (-not $proc.WaitForExit(30000)) {
+            try { $proc.Kill() } catch { }
+            throw 'Desktop smoke test timed out after 30s.'
+          }
+          if ($proc.ExitCode -ne 0) { throw "Desktop smoke test failed with exit code $($proc.ExitCode)" }
+          Write-Host "Desktop smoke test passed (exit code 0)."
 
       - name: Package Desktop zip
         run: |
