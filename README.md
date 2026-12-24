@@ -53,6 +53,7 @@
 ### 查看器
 - 深色/浅色自绘 `DrawingSurface` 舞台：滚轮锚点缩放、拖拽平移、**双指捏合缩放（两指同时平移）**、**松手惯性平移**、双击或缩放读数 chip 点击切换适应/100%、Fit/1:1/± 按钮。
 - **切换图片动画**：上一张/下一张（键盘、左右导航、胶片带点击、触摸滑动、幻灯片自动推进）时旧图随方向滑出并淡出、新图从反方向滑入并淡入（260ms 三次缓出），新图解码期间保持旧图显示不闪黑；从图库/文件夹打开图片淡入并轻微缩放落位。
+- **桌面鼠标便捷操作**：鼠标后退键（X1）按层级返回——先关闭右键菜单/退出幻灯片，在查看器中返回图库；查看器左右两侧整条竖向区域（各约 18% 宽，钳制 72–240px）单击即可切换上一张/下一张，不再局限于中间小箭头按钮；从侧边区域按下拖拽仍可平移图片。
 - **右键菜单**：图库缩略图、底部预览带、查看器舞台/背景与空状态均支持右键菜单（`Esc` 或点击空白关闭），菜单随指针定位并自动钳制在窗口内；动作包括查看、幻灯片播放、复制图片、复制文件/路径、收藏、移到回收站/从列表移除与打开文件夹等。
 - **剪贴板**：`复制图片` 将解码后的 RGBA 位图经 `Platform.Clipboard.SetImageAsync` 写入系统剪贴板（键盘 `Ctrl+C`）；桌面端 `复制文件` 写入文件列表，平台不支持文件格式时回退复制路径。
 - **删除 / 回收站**：桌面端 `Delete` 或菜单将真实文件移入系统回收站——Windows 调用 `SHFileOperationW(FOF_ALLOWUNDO)`，macOS 移入 `~/.Trash`，Linux 按 freedesktop Trash 规范写入 `Trash/files` 与 `.trashinfo`；Android/iOS/浏览器没有可回收集的文件时仅从当前列表移除并提示，绝不删除源文件。删除当前图片后自动切到下一张/上一张或返回图库，并从收藏/最近查看中清理记录。
@@ -105,7 +106,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Android     AwAUI.Android.App 入口（net11.0-android），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Browser     AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 启动壳/字体，GitHub Pages 静态站点
 ├─ src/Picasa.AwA.iOS         iOS 工程源码（保留，不参与 CI/Release 发布）
-├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（38 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性/切换动画）
+├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（40 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性/切换动画）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
 ├─ tools/ci/                  Linux 发布打包脚本（供 Release 与 CI 共用）
 ├─ tools/browser-smoke.mjs    Browser WASM 文件夹上传与图库冒烟测试（CI 使用）
@@ -182,7 +183,7 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 - **自动触发**：推送形如 `v0.3.1` 的标签（`git tag v0.3.1 && git push origin v0.3.1`）时，自动测试并发布。
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
 - **构建 Job**：
-  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 38 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
+  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 40 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.sh` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
   3. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。
   4. `Browser WebAssembly`（`ubuntu-latest`）：发布并打包 `Picasa.AwA-<version>-web-wasm.zip`。
@@ -190,7 +191,7 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 
 ### CI（`.github/workflows/ci.yml`）
 - 触发：push 到 `master` / `main`、Pull Request、手动 `workflow_dispatch`；concurrency 按分支取消旧运行。
-- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 38 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成；macOS 仅运行测试，不产出发布物）。
+- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 40 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成；macOS 仅运行测试，不产出发布物）。
 - `Desktop build (Windows/Linux)` 矩阵：4 个 RID（`win-x64` / `win-arm64` / `linux-x64` / `linux-arm64`）构建 NativeAOT；Windows `win-x64` 与 Linux 两个架构运行 `--smoke-test`，Linux 同时验证打包脚本与产物结构。
 - `Android build`：一次安装 Android workload 后依次发布 `android-arm64` 与 `android-x64` 并校验 `*-Signed.apk`。
 - `Browser WebAssembly + smoke`：发布 WASM 后通过 `tools/browser-smoke.mjs` 在真实 Chromium headless 中打开 `/Picasa.AwA/` 子路径、点击“打开文件夹”上传目录，断言自动进入查看器打开首图、返回图库后出现 `album` 与图片条目，同时检查控制台 0 错误。

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AwA.Arc;
+using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
@@ -28,6 +29,11 @@ internal sealed class ViewerStage : Component
     private double _swipeStartY;
     private TimeSpan _swipeStartTime;
     private bool _swipeBlocked;
+    private long _mouseDownPointer = -1;
+    private double _mouseDownX;
+    private double _mouseDownY;
+    private bool _mouseMoved;
+    private bool _mouseDownLeft;
     private AppStore? _store;
     private DrawingSurfaceElement? _surface;
 
@@ -111,6 +117,9 @@ internal sealed class ViewerStage : Component
         if (_store is null || _surface is null) return;
         if (e.PointerType == PointerType.Touch)
         {
+            _mouseDownPointer = -1;
+            _mouseDownLeft = false;
+            _mouseMoved = false;
             if (_touchPointers.Count == 0)
             {
                 _touchPointers.Add(e.PointerId);
@@ -131,6 +140,20 @@ internal sealed class ViewerStage : Component
             _touchPointers.Clear();
             _swipePointer = -1;
             _swipeBlocked = false;
+            if ((e.Button & PointerButtons.Left) != 0)
+            {
+                _mouseDownPointer = e.PointerId;
+                _mouseDownX = e.Position.X;
+                _mouseDownY = e.Position.Y;
+                _mouseMoved = false;
+                _mouseDownLeft = true;
+            }
+            else
+            {
+                _mouseDownPointer = -1;
+                _mouseDownLeft = false;
+                _mouseMoved = false;
+            }
         }
         _surface.Focus();
         _store.Stage.PointerDown(_surface, e);
@@ -138,6 +161,11 @@ internal sealed class ViewerStage : Component
 
     private void OnPointerMove(PointerEvent e)
     {
+        if (_mouseDownPointer == e.PointerId && !_mouseMoved)
+        {
+            if (Math.Abs(e.Position.X - _mouseDownX) > 5 || Math.Abs(e.Position.Y - _mouseDownY) > 5)
+                _mouseMoved = true;
+        }
         _store?.Stage.PointerMove(e);
     }
 
@@ -145,7 +173,19 @@ internal sealed class ViewerStage : Component
     {
         if (_store is null) return;
         _store.Stage.PointerUp(e);
-        if (e.PointerType != PointerType.Touch) return;
+        if (e.PointerType != PointerType.Touch)
+        {
+            if (_mouseDownPointer == e.PointerId)
+            {
+                bool moved = _mouseMoved || Math.Abs(e.Position.X - _mouseDownX) > 6 || Math.Abs(e.Position.Y - _mouseDownY) > 6;
+                bool left = _mouseDownLeft;
+                _mouseDownPointer = -1;
+                _mouseDownLeft = false;
+                _mouseMoved = false;
+                if (left && !moved) TryNavigateBySideZone(e.Position);
+            }
+            return;
+        }
         _touchPointers.Remove(e.PointerId);
         if (e.PointerId == _swipePointer)
         {
@@ -167,22 +207,69 @@ internal sealed class ViewerStage : Component
     private void OnPointerCancel(PointerEvent e)
     {
         _store?.Stage.PointerCancel(e);
-        if (e.PointerType == PointerType.Touch)
+        if (e.PointerType != PointerType.Touch)
         {
-            _touchPointers.Remove(e.PointerId);
-            if (e.PointerId == _swipePointer) _swipePointer = -1;
-            if (_touchPointers.Count == 0) _swipeBlocked = false;
+            if (_mouseDownPointer == e.PointerId)
+            {
+                _mouseDownPointer = -1;
+                _mouseDownLeft = false;
+                _mouseMoved = false;
+            }
+            return;
         }
+        _touchPointers.Remove(e.PointerId);
+        if (e.PointerId == _swipePointer) _swipePointer = -1;
+        if (_touchPointers.Count == 0) _swipeBlocked = false;
     }
 
     private void OnDoubleClick(PointerEvent e)
     {
         if (_store is null || _surface is null) return;
+        // The full-height side strips switch images on single click; avoid also toggling fit for rapid double clicks there.
+        if (TryGetSideZone(e.Position, out _)) return;
         var rect = _surface.GetBoundingClientRect();
         var x = e.Position.X - rect.Left;
         var y = e.Position.Y - rect.Top;
         _store.Stage.ToggleFitActual(x, y);
         e.PreventDefault();
+    }
+
+    /// <summary>
+    /// Desktop/pen convenience: the whole vertical strip on each side of the stage navigates previous/next on click.
+    /// Dragging from a strip still pans the image because only an unmoved click triggers navigation.
+    /// </summary>
+    private void TryNavigateBySideZone(Point position)
+    {
+        if (_store is null || !TryGetSideZone(position, out int side)) return;
+        int index = _store.ActiveIndex.Peek();
+        var entries = _store.Entries.Peek();
+        if (side < 0)
+        {
+            if (index <= 0) return;
+            _store.Stage.CancelDrag();
+            _store.Previous();
+        }
+        else
+        {
+            if (index < 0 || index >= entries.Count - 1) return;
+            _store.Stage.CancelDrag();
+            _store.Next();
+        }
+    }
+
+    private bool TryGetSideZone(Point position, out int side)
+    {
+        side = 0;
+        if (_surface is null) return false;
+        var rect = _surface.GetBoundingClientRect();
+        if (rect.Width <= 0 || rect.Height <= 0) return false;
+        double x = position.X - rect.Left;
+        double y = position.Y - rect.Top;
+        if (x < 0 || x > rect.Width || y < 0 || y > rect.Height) return false;
+        double zone = Math.Clamp(rect.Width * 0.18, 72.0, 240.0);
+        if (x <= zone) side = -1;
+        else if (x >= rect.Width - zone) side = 1;
+        return side != 0;
     }
 
     private void OnWheel(WheelEvent e)

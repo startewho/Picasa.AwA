@@ -86,7 +86,7 @@
 - 新增 `.github/workflows/release.yml`：
   - 触发：`push` 标签 `v*`；`workflow_dispatch`（`version` 输入 + `publish_release` 开关，默认只产出 workflow artifacts，不创建 Release）。
   - `desktop-nativeaot` 矩阵：`win-x64` 与 `win-arm64`（windows-latest）。
-    - `win-x64`：.NET 10+11 → 运行 38 个测试 → `dotnet publish -c Release -r win-x64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-x64-nativeaot.zip`。
+    - `win-x64`：.NET 10+11 → 运行 40 个测试 → `dotnet publish -c Release -r win-x64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-x64-nativeaot.zip`。
     - `win-arm64`：检测 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`，缺失时调用 Visual Studio Installer 静默补装，再 `dotnet publish -c Release -r win-arm64 -p:NativeAot=true` → `Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   - `android-nativeaot` 矩阵：`android-arm64` 与 `android-x64`（windows-latest，独立并行）。.NET 10+11 + Temurin JDK 21 + `dotnet workload install android` → `dotnet publish -c Release -f net11.0-android -r <rid> -p:AndroidPackageFormat=apk`；支持通过 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 注入发布签名，否则默认调试签名；分别生成 `Picasa.AwA-<version>-android-arm64-nativeaot.apk` 与 `Picasa.AwA-<version>-android-x64-nativeaot.apk`。
   - `release`（ubuntu-latest，`contents: write`）：下载全部 artifact，生成 `SHA256SUMS.txt`，`softprops/action-gh-release@v2` 创建 Release（`tag_name` 统一规范为 `v<version>`），Release 说明列出 4 个架构包与签名/HEVC 提示。
@@ -149,7 +149,7 @@
   - `Assets.xcassets/AppIcon.appiconset` 由 `assets/app-icon-1024.png` 缩放生成 20/29/40/58/60/76/80/87/120/152/167/180/1024 多尺寸 PNG 与 `Contents.json`；图标扁平化到品牌渐变底色上避免透明圆角。
   - Release 使用 `.NET iOS` 官方 Release AOT（Mono full AOT，iOS 平台本身的 AOT 路径；并非 CoreCLR NativeAOT）。CI 用 `EnableCodeSigning=false` 构建 `iossimulator-arm64` `.app` 做编译/资源验证，并发布未签名 `ios-arm64` 设备 `.app`；`tools/ci/package-ios.sh` 用 `ditto` 生成 `Payload/*.app` 后 `zip` 为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。未包含 Apple 证书/描述文件，真机安装需自行签名或侧载。
 - **Release 工作流**（`.github/workflows/release.yml`，当前状态）：仅保留 `desktop-nativeaot`（Windows win-x64/win-arm64）、`desktop-nativeaot-linux`（linux-x64/linux-arm64）、`android-nativeaot`（android-arm64/android-x64）、`browser-wasm`；`desktop-nativeaot-macos` 与 `ios` job 已移除，`release` job 依赖这 4 个构建 job。Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟。
-- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 38 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
+- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 40 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
 - **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`tools/browser-smoke.mjs`（Edge headless）通过；Linux NativeAOT 链接与运行由 CI runner 验证；macOS/iOS 不再作为发布目标。
 
 ---
@@ -204,7 +204,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Desktop    AwAUI.Desktop.App 入口，可 NativeAOT 发布
 ├─ src/Picasa.AwA.Android    AwAUI.Android.App 入口（MainActivity : AwAUIActivity）
 ├─ src/Picasa.AwA.Browser    AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 静态壳/字体
-├─ tests/Picasa.AwA.Tests    xUnit：Core / Imaging / 无头 UI 集成（38 个测试）
+├─ tests/Picasa.AwA.Tests    xUnit：Core / Imaging / 无头 UI 集成（40 个测试）
 └─ tools/Picasa.AwA.Preview  无头软件渲染截图 + 测试素材生成工具
 ```
 
@@ -850,7 +850,7 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **幻灯片（`SlideshowOverlay` + `TickSlideshow`）**：`AppStore.IsSlideshowActive/IsSlideshowPaused/SlideshowIntervalSeconds`；`PicasaShell` 的 8ms 时钟泵在 UI 线程调用 `TickSlideshow(clock.Now)`，图片 `Loading` 时暂停计时、就绪后按间隔循环推进；支持 2/3/5/10 秒循环切换、暂停/继续、上一张/下一张（手动切换重置计时）。播放时 `ViewerTopBar`/`ViewerStatusBar`/`InfoPanel`/`Filmstrip` 隐藏（`ViewerStage` 保持挂载避免重新解码），底部悬浮控制条提供全部操作；`Esc` 退出、`Space` 暂停。
 - **拖放打开**：`.picasa-app` 根节点注册 `OnDragEnter/Over/Leave/Drop`，`CanAcceptDrop` 兼容桌面文件列表、`file://` URI、路径文本与浏览器格式-only 事件；`DragDropOverlay` 显示投放提示。`HandleDropCore` 同步解析本地路径（文件夹→`LoadFolderAsync`，文件→`LoadItemsAsync(..., enterFirst 单张)`），无路径 `StorageFile` 走 `CreatePickedItemAsync`；浏览器目录拖放由 `picasa-browser.js` window capture 监听 `webkitGetAsEntry` 递归遍历，`BrowserFileBridge.TakeDroppedAsync` 取回文件记录（`\u0001` 表示空目录，文件夹加载后自动打开第一张图片；普通图片文件仍由 AwAUI 拖放管线处理，单张进入查看器）。
 - **双指捏合与惯性平移（`ViewerStage` + `StageController`）**：`DrawingSurface` 挂载 `PinchGestureRecognizer` 并处理 `OnPinch`/`OnSmartMagnify`；触摸双指或平台触控板捏合（macOS/iOS/Wayland/Browser ctrl+wheel）统一进入 `StageController.Pinch`，按累计 `PinchEvent.Scale` 计算相对上一帧的倍率（AwAUI 的 `DeltaScale` 是累计缩放的加性差，多步捏合必须用累计值比例才能精确）以焦点为锚缩放，并用双指焦点位移做双指平移；多指针时取消单指拖拽会话。单指/鼠标拖拽记录 120ms 样本窗口并平滑估算速度，松手超过 140 px/s 启动帧循环惯性（时间常数 280ms、24 px/s 停止阈值、边界处对应轴速度归零、最大 6000 px/s）；新的指针/滚轮/适应/缩放/切图都会取消惯性。`SmartMagnify` 在焦点切换适应/100%。
-- **测试**：新增 `FeatureTests` 14 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；触摸左右滑动切换上一张/下一张；单击缩略图直接浏览与文件夹自动打开首图；胶片带触摸惯性滑动；切图动画滑入淡出与旧图释放；打开图片不闪现缩略图占位；Unix 回收站）。总计 38 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
+- **测试**：新增 `FeatureTests` 16 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；触摸左右滑动切换上一张/下一张；单击缩略图直接浏览与文件夹自动打开首图；胶片带触摸惯性滑动；切图动画滑入淡出与旧图释放；打开图片不闪现缩略图占位；桌面鼠标后退键返回图库；查看器左右两侧竖向区域点击切换；Unix 回收站）。总计 40 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
 
 ---
 
@@ -877,3 +877,10 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **图片切换动画（`StageController` + `AppStore.SelectIndexAsync`）**：`BeginSwitch(direction)` 在切换前把当前位图与金字塔层级转移为 outgoing 层（不提前释放），新图解码期间 `OnPaint` 继续静态显示旧图，避免闪黑或缩略图占位闪烁；`SetImage` 到达后启动 260ms 帧时钟动画（三次缓出）。`LoadActive` 不再向舞台传入缩略图占位图（此前的缩略图占位会在切图时按上一张图的旧变换绘制，出现“左上角小图一闪再放大到适应屏幕”）；`OnPaint` 对 `_needsFit` 在视口未变化时也会立即应用适应变换，并在首次视口测量前不提前上报旧的缩放百分比。方向 `+1`（下一张）旧图向左滑出并淡出、新图从右侧滑入并淡入；`-1`（上一张）反向；`0`（进入查看器/打开首图）无位移淡入并从 98.5% 轻微缩放落位。滑出/滑入位移为视口宽度的 30%，旧图淡出系数 1.3、新图淡入系数 2.1；动画结束后立即退役 outgoing 位图与层级。加载中再次切换会保留旧的 outgoing 画面，连续快速切图不闪黑；滚轮/捏合/拖拽/适应/实际像素等直接操作会立即结束过渡并接管新图。`Direction`、`TransitionProgress`、`HasOutgoingFrame` 供无头测试断言。
 - **胶片带居中动效（`Filmstrip`）**：当前图片变化触发的居中改为 190ms 三次缓出帧动画（`CancelCenter` 在拖拽、滚轮、惯性 fling、尺寸变化、列表重置与卸载时取消），用户手势优先且不会和惯性叠加。
 - **界面 CSS 动画（`AppStyles`）**：`@keyframes` 定义 `app-fade-in` / `app-pop-in` / `app-menu-in` / `app-slide-up` / `app-info-in` / `app-sidebar-in`，应用于图库/查看器主体切换淡入、右键菜单与遮罩弹出、信息面板滑入、移动侧栏抽屉与遮罩、Toast、拖放提示、幻灯片控制条、舞台加载条与错误卡片；网格缩略图加载完成淡入。所有动画时长 120–220ms、缓出，运行在 AwAUI CSS 动画帧时钟上，不改变布局阻塞点击。
+
+---
+
+## 17. v0.12 桌面鼠标操作增强
+
+- **鼠标后退键**：`PicasaShell` 根容器监听 `OnPointerDown`，识别 `PointerButtons.X1`（Windows WM_XBUTTON 映射，AwAUI.Win32 已解析 XBUTTON/X1/X2）并阻止默认/冒泡。按层级处理：右键菜单打开时关闭菜单；幻灯片播放时退出幻灯片；查看器中调用 `AppStore.GoLibrary()` 返回图库；图库中若有移动侧栏抽屉则关闭。不影响 X2 前进键与其他鼠标操作。
+- **查看器侧边整条竖向点击区**：保留中央 `.stage-nav` 箭头按钮，同时在 `ViewerStage` 的 `DrawingSurface` 鼠标/笔输入中追踪按下位置与位移：仅当左键单击位移 ≤5px 且落点在舞台左右两侧区域（宽度 `clamp(视口宽 × 0.18, 72px, 240px)`、高度覆盖整个舞台）时调用 `Previous()`/`Next()`；半透明箭头覆盖层之外的整条左右区域都可点击。从侧边区域按下拖拽会照常平移，按住后移动不会误触发切换；侧边双击只切换图片、不同时切换适应/100%。触摸设备仍使用原有左右滑动与箭头按钮逻辑。

@@ -452,6 +452,52 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Desktop_mouse_back_button_returns_from_viewer_to_library()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
+        var store = StoreOf(s);
+        Assert.Equal(AppScreen.Viewer, store.Screen.Value);
+        var p = new Point(550, 380);
+        double t = 12000;
+        RawPointerEvent P(RawPointerEventType type, PointerButtons changed, PointerButtons buttons)
+        {
+            t += 16;
+            return new RawPointerEvent(type, PointerType.Mouse, 1, p, changed, buttons, KeyModifiers.None, TimeSpan.FromMilliseconds(t));
+        }
+        s.Root.Input.DispatchPointer(P(RawPointerEventType.Down, PointerButtons.X1, PointerButtons.X1));
+        s.Root.Input.DispatchPointer(P(RawPointerEventType.Up, PointerButtons.X1, PointerButtons.None));
+        Assert.True(PumpUntil(s, () => store.Screen.Value == AppScreen.Library && ByClass(s, "grid-scroll") is not null), "mouse back button did not return to library");
+        Assert.Null(ByClass(s, "stage-surface"));
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Viewer_side_zone_click_switches_previous_and_next()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
+        var store = StoreOf(s);
+        var stage = store.Stage;
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
+        var rect = ByClass(s, "stage-surface")!.GetBoundingRect();
+        // Click well above the center arrow button: the whole vertical side strip must navigate.
+        ClickAt(s, new Point(rect.Left + 20f, rect.Top + 60f));
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "c-web.webp", 12000), "left side zone did not open previous image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
+        ClickAt(s, new Point(rect.Right - 20f, rect.Top + 60f));
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "right side zone did not open next image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Switching_images_animates_slide_and_releases_outgoing_frame()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;

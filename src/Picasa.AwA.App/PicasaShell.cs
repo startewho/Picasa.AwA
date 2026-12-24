@@ -131,6 +131,7 @@ public sealed class PicasaShell : Component
             Class = ClassValue.Cx("picasa-app", ("theme-light", light)),
             TabIndex = 0,
             OnKeyDown = OnRootKeyDown,
+            OnPointerDown = OnRootPointerDown,
             OnDragEnter = OnRootDragEnter,
             OnDragOver = OnRootDragOver,
             OnDragLeave = OnRootDragLeave,
@@ -143,6 +144,31 @@ public sealed class PicasaShell : Component
                 new ContextMenuOverlay(),
             ],
         });
+    }
+
+    private void OnRootPointerDown(PointerEvent e)
+    {
+        // Desktop mouse back button (X1). Close transient UI first, then return from the viewer to the library.
+        if ((e.Button & PointerButtons.X1) == 0) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        if (_store.ContextMenu.Peek() is not null)
+        {
+            _rootRef.Current?.Focus();
+            _store.CloseContextMenu();
+            return;
+        }
+        if (_store.IsSlideshowActive.Peek())
+        {
+            _store.StopSlideshow();
+            return;
+        }
+        if (_store.Screen.Peek() == AppScreen.Viewer)
+        {
+            _store.GoLibrary();
+            return;
+        }
+        if (_store.SidebarOpen.Peek()) _store.SidebarOpen.Value = false;
     }
 
     private static DragDropEffects PickDropEffect(DragDropEffects allowed)
