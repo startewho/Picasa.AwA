@@ -107,14 +107,10 @@ jobs:
 
       - name: Package Desktop zip
         run: |
-          $rid = '${{ matrix.rid }}'
-          $stage = "out/package/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot"
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item out/desktop/Picasa.AwA.exe $stage
-          Copy-Item README.md, LICENSE $stage
-          $zip = "out/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
-          Get-Item $zip | Select-Object FullName, Length
+          & pwsh -NoProfile -File tools/ci/package-windows.ps1 `
+            -Version $env:APP_VERSION -Rid '${{ matrix.rid }}' `
+            -PublishDir out/desktop -OutDir out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Desktop artifact
         uses: actions/upload-artifact@v4
@@ -174,7 +170,10 @@ jobs:
           xvfb-run -a -s "-screen 0 1440x900x24" timeout 25s ./out/desktop/Picasa.AwA --software --smoke-test
 
       - name: Package Linux tar.gz
-        run: bash tools/ci/package-linux.sh "$APP_VERSION" "${{ matrix.rid }}" out/desktop out
+        run: |
+          pwsh -NoProfile -File tools/ci/package-linux.ps1 \
+            -Version "$APP_VERSION" -Rid "${{ matrix.rid }}" \
+            -PublishDir out/desktop -OutDir out
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
@@ -281,15 +280,9 @@ jobs:
             "ANDROID_SIGNING=$rid=debug-keystore" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
 
-          $apk = Get-ChildItem "out/$rid" -Filter '*-Signed.apk' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $apk) { throw "No signed APK was produced for $rid." }
-          New-Item -ItemType Directory -Force out/package | Out-Null
-          $dest = "out/package/Picasa.AwA-$env:APP_VERSION-$rid-nativeaot.apk"
-          Copy-Item $apk.FullName $dest
-          if (-not $releaseSigned -and (Test-Path "out/$rid/mapping.txt")) {
-            Copy-Item "out/$rid/mapping.txt" "out/package/mapping-$rid.txt"
-          }
-          Get-Item $dest | Select-Object FullName, Length
+          & pwsh -NoProfile -File tools/ci/package-android.ps1 `
+            -Version $env:APP_VERSION -Rid $rid -PublishDir "out/$rid" -OutDir out/package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
@@ -329,13 +322,9 @@ jobs:
 
       - name: Package WebAssembly static site zip
         run: |
-          test -f out/browser/wwwroot/index.html
-          test -f out/browser/wwwroot/picasa-browser.js
-          test -f out/browser/wwwroot/.nojekyll
-          cd out/browser/wwwroot
-          zip -r -q "../../Picasa.AwA-${APP_VERSION}-web-wasm.zip" .
-          cd ../..
-          ls -lh "Picasa.AwA-${APP_VERSION}-web-wasm.zip"
+          pwsh -NoProfile -File tools/ci/package-browser.ps1 \
+            -Version "$APP_VERSION" -PublishDir out/browser -OutDir out
+          ls -lh "out/Picasa.AwA-${APP_VERSION}-web-wasm.zip"
 
       - name: Upload Browser artifact
         uses: actions/upload-artifact@v4

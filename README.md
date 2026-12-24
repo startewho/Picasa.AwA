@@ -113,7 +113,8 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.iOS         iOS 工程源码（保留，不参与 CI/Release 发布）
 ├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（43 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性/切换动画/设置页/文件关联/外部程序）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
-├─ tools/ci/                  Linux 发布打包脚本（供 Release 与 CI 共用）
+├─ tools/package.ps1          统一 PowerShell 按平台打包入口（windows/linux/android/browser）
+├─ tools/ci/                  平台打包脚本：package-windows/linux/android/browser.ps1 + package-linux.sh（CI 共用）
 ├─ tools/browser-smoke.mjs    Browser WASM 文件夹上传与图库冒烟测试（CI 使用）
 └─ assets/                    app.ico、app-icon.png、app-icon-1024.png 等（由 --gen-icons 生成）
 ```
@@ -184,12 +185,40 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 - 相对路径设计支持部署到任意子路径；GitHub Pages 项目主页地址为 <https://startewho.github.io/Picasa.AwA/>。
 - 默认不启用 WASM AOT（与 AwAUI 官方 Browser 模板一致，避免依赖 `wasm-tools-net10` 工作负载）；Release 发布输出无优化警告属预期。
 
+### 按平台打包（PowerShell，`tools/package.ps1`）
+统一打包入口为 PowerShell 7 脚本 `tools/package.ps1`，支持发布、桌面冒烟测试与平台产物打包；默认输出到 `artifacts/package`。
+```powershell
+# 单平台（默认 Release；自动执行 dotnet publish -> 冒烟 -> 打包）
+pwsh tools/package.ps1 -Platform windows -Version 0.14.0
+pwsh tools/package.ps1 -Platform linux   -Version 0.14.0   # 需在 Linux 主机发布（clang/zlib）
+pwsh tools/package.ps1 -Platform android -Version 0.14.0   # 默认 android-arm64
+pwsh tools/package.ps1 -Platform browser -Version 0.14.0
+
+# 指定架构 / 全部架构 / 多平台组合（all = 当前主机支持的平台）
+pwsh tools/package.ps1 -Platform android -Arch all -Version 0.14.0
+pwsh tools/package.ps1 -Platform windows,browser -Version 0.14.0
+pwsh tools/package.ps1 -Platform all -Version 0.14.0
+
+# 只打包已有 artifacts/publish 输出（不重新发布、不跑冒烟、不跑测试）
+pwsh tools/package.ps1 -Platform windows -Version 0.14.0 -SkipPublish
+pwsh tools/package.ps1 -Platform android -Rid android-x64 -SkipPublish
+```
+- **参数**：`-Platform windows|linux|android|browser|all`（支持逗号组合）、`-Arch auto|x64|arm64|all`（默认 `auto`：Windows/Linux 取主机架构，Android 默认 `arm64`，browser 无架构）、`-Rid`（覆盖 `-Arch`，如 `win-x64,android-arm64,browser-wasm`）、`-Version`（默认 `0.0.0-local`，自动去除前导 `v`）、`-Configuration Release|Debug`、`-OutputDir`（默认 `artifacts/package`）、`-PublishRoot`（默认 `artifacts/publish`）、`-SkipPublish` / `-SkipSmokeTest` / `-SkipTests`。
+- **平台主机限制**：Windows Desktop NativeAOT 需在 Windows 发布；Linux Desktop NativeAOT 需在 Linux 发布（跨平台仅可用 `-SkipPublish` 打包已预构建产物）；Android 需 Windows/Linux + Android workload + JDK/Android SDK；Browser 任意主机可发布。
+- **Android 签名**：可选 `-AndroidKeystore`（文件路径或 Base64）、`-AndroidKeystorePassword`、`-AndroidKeyAlias`、`-AndroidKeyPassword`，或环境变量 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`；未提供时使用默认调试签名。SDK/JDK 可用 `-AndroidSdkDirectory` / `-JavaSdkDirectory` 或 `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `JAVA_HOME`。
+- **输出命名**（与 GitHub Release 一致）：
+  - Windows：`Picasa.AwA-<version>-<rid>-nativeaot.zip`（含 `Picasa.AwA.exe`、`README.md`、`LICENSE`）
+  - Linux：`Picasa.AwA-<version>-<rid>-nativeaot.tar.gz`（含可执行文件 0755、`README.md`、`LICENSE`、`.desktop`、图标，顶层目录归档）
+  - Android：`Picasa.AwA-<version>-<rid>-nativeaot.apk`（+ 存在时复制 `mapping-<rid>.txt`）
+  - Browser：`Picasa.AwA-<version>-web-wasm.zip`（`wwwroot` 内容直接位于 zip 根）
+- **独立打包脚本**（可由 `tools/package.ps1` 或 CI 直接调用）：`tools/ci/package-windows.ps1`、`package-linux.ps1`、`package-android.ps1`、`package-browser.ps1`，参数统一为 `-Version -Rid -PublishDir -OutDir`（Browser 无 `-Rid`）；原 `tools/ci/package-linux.sh` 保留供 shell 直接使用。
+
 ### GitHub Releases（`.github/workflows/release.yml`）
 - **自动触发**：推送形如 `v0.3.1` 的标签（`git tag v0.3.1 && git push origin v0.3.1`）时，自动测试并发布。
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
 - **构建 Job**：
   1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 43 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
-  2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.sh` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
+  2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.ps1` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
   3. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。
   4. `Browser WebAssembly`（`ubuntu-latest`）：发布并打包 `Picasa.AwA-<version>-web-wasm.zip`。
 - **Release Job**：合并全部产物、生成 `SHA256SUMS.txt`，用 `softprops/action-gh-release` 创建 Release 并自动生成变更说明（Windows、Linux、Android、Web WASM 包与在线地址）。不再包含 macOS 与 iOS 发布产物。

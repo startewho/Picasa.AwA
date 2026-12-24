@@ -913,3 +913,20 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
   - 外部程序：单列 Arc `Card` 列表（彩色图标块、名称、路径、参数 chip、编辑/删除图标 `Button`）；空列表用 Arc `EmptyState`；添加/编辑使用窗口内 `Card` 弹窗（Arc `Field` + `Input` + “浏览…” `Button` + `ActionButton` 保存，`AppStore.UpdateExternalApp` 更新现有配置），取消/保存后关闭弹窗。
 - **细滚动条**：`AppStyles` 新增 `--app-scroll-thumb`（暗色 `rgba(255,255,255,.18)`，亮色 `rgba(15,23,42,.22)`），对 `.grid-scroll`、`.info-scroll`、`.sidebar`、`.context-menu`、`.settings-nav`、`.settings-scroll-area` 统一设置 `scrollbar-width: thin; scrollbar-color: var(--app-scroll-thumb) transparent;`，将 Windows 经典滚动条从默认 12px 灰色轨道缩为 8px 透明轨道 + 6px 圆角细滑块；设计稿同步显示 3px 细滚动指示。
 - **验证**：43 个 xUnit 测试通过；Desktop Debug 与 Windows NativeAOT 独立设置窗口 `--software --smoke-test --smoke-settings` 退出码 0（`opened=true shown=true host=true`）；Browser WASM 发布 + `browser-smoke.mjs` 通过；Android Debug 构建通过。
+
+---
+
+## 20. v0.15 PowerShell 按平台打包脚本
+
+- **统一入口 `tools/package.ps1`**（PowerShell 7，`#requires -Version 7.0`）：支持 `-Platform windows|linux|android|browser|all`（可逗号组合）、`-Arch auto|x64|arm64|all`、`-Rid`（显式 RID 覆盖，支持 `win-x64/win-arm64/linux-x64/linux-arm64/android-arm64/android-x64/browser-wasm`）、`-Version`（默认 `0.0.0-local`，去前导 `v` 并校验文件名非法字符）、`-Configuration`、`-OutputDir`（默认 `artifacts/package`）、`-PublishRoot`（默认 `artifacts/publish`）、`-SkipPublish` / `-SkipSmokeTest` / `-SkipTests`。
+- **平台与架构解析**：`auto` 时 Windows/Linux 取主机架构（只构建一个 RID），Android 默认 `android-arm64`；`all` 展开当前主机可发布平台（Windows 主机 → windows,android,browser；Linux 主机 → linux,android,browser；其他 → browser）；`-Rid` 优先并按 RID 反推平台，过滤未请求平台后若无目标报错。发布主机在发布前校验：Windows Desktop NativeAOT 需 Windows 主机、Linux Desktop NativeAOT 需 Linux 主机、Android 需 Windows/Linux；`-SkipPublish` 可跨主机仅打包预构建目录。
+- **流程**：默认先运行全部 xUnit 测试（`-SkipTests` 跳过），逐个目标 `dotnet publish` 到 `artifacts/publish/<rid>-nativeaot`（Android 为 `artifacts/publish/<rid>`，Browser 为 `artifacts/publish/browser-wasm`）；Windows/本机同架构 Linux 目标执行冒烟（Windows 使用 `--software --smoke-test --smoke-settings`，Linux 使用 `xvfb-run`/`timeout`），最后由独立打包脚本生成归档并打印路径、大小与 SHA-256 摘要。
+- **Android 参数**：`-AndroidSdkDirectory` / `-JavaSdkDirectory`（默认回退 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、`JAVA_HOME`）；`-AndroidKeystore` 支持文件路径或 Base64，未指定时回退 `ANDROID_KEYSTORE` / `ANDROID_KEYSTORE_BASE64`，配套 `-AndroidKeystorePassword/-AndroidKeyAlias/-AndroidKeyPassword`（或同名环境变量）；提供 keystore 时写入临时文件并在发布后删除，传 `-p:AndroidKeyStore=true` 及签名属性；未提供则使用默认调试签名。Android 打包不执行冒烟。
+- **独立打包脚本**（全部 PowerShell，路径参数为 `-Version -Rid -PublishDir -OutDir`，Browser 无 `-Rid`）：
+  - `tools/ci/package-windows.ps1`：校验 `Picasa.AwA.exe`，暂存 `Picasa.AwA.exe + README.md + LICENSE`，使用 `System.IO.Compression.ZipFile` 生成扁平 zip（`Compress-Archive` 之外保留隐藏文件、跨平台一致），完成后清理暂存目录。
+  - `tools/ci/package-linux.ps1`：校验 `Picasa.AwA`，纯 .NET `System.Formats.Tar.PaxTarEntry` + `GZipStream` 写 tar.gz（顶层目录 `Picasa.AwA-<version>-<rid>-nativeaot/`；可执行文件权限 0755、其他 0644；含 `picasa-awa.desktop` 与 `assets/app-icon-512.png` → `picasa-awa.png`），不依赖 bash/zip。
+  - `tools/ci/package-android.ps1`：取 `PublishDir` 中最新 `*-Signed.apk` 复制为 `Picasa.AwA-<version>-<rid>-nativeaot.apk`，存在 `mapping.txt` 时复制为 `mapping-<rid>.txt`。
+  - `tools/ci/package-browser.ps1`：校验 `wwwroot` 的 `index.html` / `picasa-browser.js` / `.nojekyll` / `_framework` / `_content`，用 `ZipFile` 将 `wwwroot` 内容平铺到 `Picasa.AwA-<version>-web-wasm.zip` 根目录（含隐藏文件 `.nojekyll`）。
+  - 原 `tools/ci/package-linux.sh` 保留供 shell 直接使用。
+- **CI/Release 复用**：`.github/workflows/ci.yml` 的 Windows/Linux 桌面作业新增/替换为 `package-windows.ps1` / `package-linux.ps1`，Android 与 Browser 作业调用 `package-android.ps1` / `package-browser.ps1` 验证脚本；`.github/workflows/release.yml` 四个平台打包步骤全部改为调用对应 PowerShell 打包脚本，产物路径保持与原 Release 命名一致。
+- **本机验证**：`tools/package.ps1 -Platform windows -Version 0.14.0-e2e -SkipTests` 完整执行 publish + `--smoke-settings` 冒烟 + zip 打包（8.89 MB，zip 内含 `Picasa.AwA.exe`/`README.md`/`LICENSE`）；`-Platform android -Arch arm64` 完整执行 publish + APK 打包（9.43 MB + mapping）；`-Platform browser` 完整执行 publish + zip（50.42 MB，563 个条目，`index.html`/`picasa-browser.js`/`.nojekyll` 位于 zip 根）；Linux 打包器使用临时预构建输入生成 tar.gz 并以 `tar -tzvf` 验证 0755 可执行位与完整 `.desktop`/图标/README/LICENSE；`-SkipPublish` 对 windows/android/browser 均验证可复用现有 `artifacts/publish` 输出。

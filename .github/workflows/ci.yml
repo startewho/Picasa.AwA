@@ -112,6 +112,14 @@ jobs:
           if ($proc.ExitCode -ne 0) { throw "Desktop smoke test failed with exit code $($proc.ExitCode)" }
           Write-Host "Desktop smoke test passed (exit code 0)."
 
+      - name: Package Desktop zip
+        run: |
+          & pwsh -NoProfile -File tools/ci/package-windows.ps1 `
+            -Version 0.0.0-ci -Rid '${{ matrix.rid }}' `
+            -PublishDir out/desktop -OutDir out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "out/Picasa.AwA-0.0.0-ci-${{ matrix.rid }}-nativeaot.zip" | Select-Object FullName, Length
+
   desktop-linux:
     name: Desktop build (Linux ${{ matrix.rid }})
     runs-on: ${{ matrix.runner }}
@@ -158,7 +166,9 @@ jobs:
 
       - name: Package Linux tar.gz
         run: |
-          bash tools/ci/package-linux.sh 0.0.0-ci "${{ matrix.rid }}" out/desktop out
+          pwsh -NoProfile -File tools/ci/package-linux.ps1 \
+            -Version 0.0.0-ci -Rid "${{ matrix.rid }}" \
+            -PublishDir out/desktop -OutDir out
           test -f "out/Picasa.AwA-0.0.0-ci-${{ matrix.rid }}-nativeaot.tar.gz"
 
   android:
@@ -206,7 +216,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $apk = Get-ChildItem "out/$rid" -Filter '*-Signed.apk' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if (-not $apk) { throw "No signed APK was produced for $rid." }
-            Get-Item $apk.FullName | Select-Object FullName, Length
+            & pwsh -NoProfile -File tools/ci/package-android.ps1 -Version 0.0.0-ci -Rid $rid -PublishDir "out/$rid" -OutDir out/package
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
   browser-wasm:
@@ -235,6 +246,11 @@ jobs:
           test -f out/browser/wwwroot/.nojekyll
           test -d out/browser/wwwroot/_framework
           test -d out/browser/wwwroot/_content/AwAUI.Browser
+
+      - name: Package Browser WebAssembly zip
+        run: |
+          pwsh -NoProfile -File tools/ci/package-browser.ps1 -Version 0.0.0-ci -PublishDir out/browser -OutDir out
+          test -f out/Picasa.AwA-0.0.0-ci-web-wasm.zip
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
