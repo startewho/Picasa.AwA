@@ -849,4 +849,121 @@ public sealed class FeatureTests
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", oldXdg);
         }
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Subfolder_setting_lists_nested_images_and_persists()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "subfolders-" + Guid.NewGuid().ToString("N"));
+        string images = Path.Combine(root, "album");
+        string nested = Path.Combine(images, "nested");
+        string data = Path.Combine(root, "appdata");
+        Directory.CreateDirectory(nested);
+        File.Copy(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"), Path.Combine(images, "root.png"));
+        File.Copy(Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg"), Path.Combine(nested, "inner.jpg"));
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        // Direct AppStore tests do not have a UI host; keep State writes synchronous.
+        Reactive.CurrentThreadDispatcher = null;
+        var store = new AppStore();
+        var store2 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(data);
+            store.ConfigureStorage(paths);
+            Assert.False(store.IncludeSubfolders.Peek());
+
+            await store.LoadFolderAsync(images);
+            store.DrainPosted();
+            Assert.Single(store.Entries.Peek());
+            Assert.Contains(store.Entries.Peek(), e => e.Item.Name == "root.png");
+            Assert.DoesNotContain(store.Entries.Peek(), e => e.Item.Name == "inner.jpg");
+
+            store.SetIncludeSubfolders(true);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 8000)
+            {
+                store.DrainPosted();
+                if (!store.IsBusy.Peek() && store.Entries.Peek().Any(e => e.Item.Name == "inner.jpg")) break;
+                await System.Threading.Tasks.Task.Delay(20);
+            }
+            Assert.True(store.IncludeSubfolders.Peek());
+            Assert.Equal(2, store.Entries.Peek().Count);
+            Assert.Contains(store.Entries.Peek(), e => e.Item.Name == "inner.jpg");
+
+            store2.ConfigureStorage(paths);
+            Assert.True(store2.IncludeSubfolders.Peek());
+        }
+        finally
+        {
+            store.Shutdown();
+            store2.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Opening_file_loads_siblings_and_opens_selected_image()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "open-file-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string target = Path.Combine(dir, "a-older.png");
+        string sibling = Path.Combine(dir, "b-newer.jpg");
+        File.Copy(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"), target);
+        File.Copy(Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg"), sibling);
+        File.SetLastWriteTimeUtc(target, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(sibling, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        try
+        {
+            PicasaApplication.StartupArgument = target;
+            PicasaApplication.AutoOpenIndex = -1;
+            PicasaApplication.AutoOpenInfo = false;
+            using var s = Start();
+            var store = StoreOf(s);
+            Assert.True(PumpUntil(s, () => !store.IsBusy.Peek() && ByClass(s, "file-title")?.TextContent == "a-older.png", 12000),
+                "startup file did not open in viewer: " + ByClass(s, "file-title")?.TextContent);
+            Assert.Equal(2, store.Entries.Peek().Count);
+            Assert.Equal(LibrarySource.Folder, store.Source.Peek());
+            Assert.Equal(1, store.ActiveIndex.Peek());
+            Assert.Equal(target, store.ActiveItem()?.FilePath);
+            store.Previous();
+            Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-newer.jpg", 12000), "sibling image was not browsable");
+            Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+            Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Settings_page_toggles_subfolder_browsing()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        var store = StoreOf(s);
+        bool initial = store.IncludeSubfolders.Peek();
+        try
+        {
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+            var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
+            Assert.NotNull(settingsBtn);
+            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings page did not open");
+            var navBrowsing = ByClass(s, "settings-nav-browsing");
+            Assert.NotNull(navBrowsing);
+            ClickAt(s, navBrowsing!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-subfolders-switch") is not null), "browsing section did not show subfolder switch");
+            var toggle = ByClass(s, "settings-subfolders-switch")!;
+            ClickAt(s, toggle.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => store.IncludeSubfolders.Peek() == !initial), "subfolder switch did not toggle");
+        }
+        finally
+        {
+            if (store.IncludeSubfolders.Peek() != initial) store.SetIncludeSubfolders(initial);
+        }
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
 }

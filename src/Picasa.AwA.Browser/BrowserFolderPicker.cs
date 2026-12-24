@@ -71,6 +71,9 @@ internal static partial class BrowserFolderPicker
             if (relativePath.Length == 0) relativePath = name;
             if (!long.TryParse(fields[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size)) size = 0;
             if (!long.TryParse(fields[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out long modifiedMs)) modifiedMs = 0;
+            int subfolderDepth = 0;
+            if (fields.Length >= 7 && int.TryParse(fields[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDepth))
+                subfolderDepth = Math.Max(0, parsedDepth);
             if (name.Length == 0) name = relativePath[(relativePath.LastIndexOf('/') + 1)..];
             if (folderName is null)
             {
@@ -78,7 +81,7 @@ internal static partial class BrowserFolderPicker
                 folderName = slash > 0 ? relativePath[..slash] : fallbackFolderName;
             }
             var modifiedUtc = modifiedMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(modifiedMs).UtcDateTime : DateTime.UtcNow;
-            files.Add(new BrowserPickedFile(name, relativePath, Math.Max(0, size), modifiedUtc, ct => OpenReadAsync(handle, size, ct)));
+            files.Add(new BrowserPickedFile(name, relativePath, Math.Max(0, size), modifiedUtc, ct => OpenReadAsync(handle, size, ct), subfolderDepth));
         }
 
         return new BrowserFolderPick(folderName ?? fallbackFolderName, files);

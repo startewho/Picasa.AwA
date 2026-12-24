@@ -930,3 +930,17 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
   - 原 `tools/ci/package-linux.sh` 保留供 shell 直接使用。
 - **CI/Release 复用**：`.github/workflows/ci.yml` 的 Windows/Linux 桌面作业新增/替换为 `package-windows.ps1` / `package-linux.ps1`，Android 与 Browser 作业调用 `package-android.ps1` / `package-browser.ps1` 验证脚本；`.github/workflows/release.yml` 四个平台打包步骤全部改为调用对应 PowerShell 打包脚本，产物路径保持与原 Release 命名一致。
 - **本机验证**：`tools/package.ps1 -Platform windows -Version 0.14.0-e2e -SkipTests` 完整执行 publish + `--smoke-settings` 冒烟 + zip 打包（8.89 MB，zip 内含 `Picasa.AwA.exe`/`README.md`/`LICENSE`）；`-Platform android -Arch arm64` 完整执行 publish + APK 打包（9.43 MB + mapping）；`-Platform browser` 完整执行 publish + zip（50.42 MB，563 个条目，`index.html`/`picasa-browser.js`/`.nojekyll` 位于 zip 根）；Linux 打包器使用临时预构建输入生成 tar.gz 并以 `tar -tzvf` 验证 0755 可执行位与完整 `.desktop`/图标/README/LICENSE；`-SkipPublish` 对 windows/android/browser 均验证可复用现有 `artifacts/publish` 输出。
+
+---
+
+## 21. v0.16 桌面拖放修复、打开文件载入所在文件夹、子文件夹开关与浏览器拖放
+
+- **桌面拖放修复**：根因是 `Picasa.AwA.Desktop/Program.Main` 缺少 `[STAThread]`。Win32 主线程未进入 COM STA 时，AwAUI `Win32Platform.EnsureOleInitialized()` 内的 `OleInitialize` 失败，`Win32Window.TryRegisterDropTarget` 跳过 `RegisterDragDrop`，导致资源管理器拖入文件/文件夹没有任何事件。补上 `[STAThread]` 后 OLE DropTarget 能正常注册，`PicasaShell` 根节点的事件与 `DragDropOverlay` 继续复用 AwAUI 的 `DataTransfer` 通道。独立探测：带 `[STAThread]` 时 `apartment=STA`、`OleInitialize=0x00000000`；不带时 `apartment=MTA`、`OleInitialize=0x80010106`（`RPC_E_CHANGED_MODE`）。
+- **打开单张文件自动载入所在文件夹**：`AppStore.OpenSingleFileAsync` 先用 `EnumerateFolder(所在目录, IncludeSubfolders)` 扫描；若目标文件未被普通扫描收录（隐藏属性或大小写等）仍补入列表。随后 `LoadItemsAsync(..., openFilePath: fullPath)` 在完成检查与排序后按 `FilePath` 定位目标并 `EnterViewer(targetIndex)`，确保选中项就是打开的那一张。`LoadFolderAsync` 也新增 `focusFilePath` 参数用于重载时保持当前图片。桌面命令行/Windows 文件关联启动、文件选择器单选与拖入单张文件都走此路径；多选文件仍保持所选集合。
+- **查看子文件夹**：`AppStore.IncludeSubfolders` 默认 `false`，`SetIncludeSubfolders` 持久化到 `lists.txt` 的 `SUBFOLDERS\t1/0`，读取兼容 `true/false`。`EnumerateFolder` 改为显式栈递归：跳过隐藏/系统/重解析点目录与隐藏/系统文件，总量上限 20000。`LoadFolderAsync` 在开始时读取当前设置；切换开关时若当前为真实文件夹，Library 状态自动刷新列表，Viewer 状态带 `focusFilePath` 重载并恢复同一张图片。Android SAF 目录通过 `CollectStorageFolderAsync` 递归 `GetFoldersAsync`（深度上限 32、20000 张）；浏览器文件夹/拖放在 `BrowserPickedFile.SubfolderDepth` 记录相对所选/拖入目录的子文件夹深度（`picasa-browser.js` 目录遍历与 `webkitRelativePath` 计算，C# `ParsePayload` 第 7 字段解析），`BuildBrowserItems` 在开关关闭时过滤 `SubfolderDepth > 0`。设置窗口新增“浏览”分区（`settings-nav-browsing`）和 `Switch`（`settings-subfolders-switch`），独立窗口与嵌入设置页共用 `SettingsView`。
+- **浏览器拖放增强**：`picasa-browser.js` 原来仅对含目录的 drop 在 window capture 预处理；现在：
+  - `dragenter` / `dragover` 捕获阶段识别文件拖拽（`types`/`items`/`files`），显式 `preventDefault()` 并设置 `dropEffect='copy'`，避免浏览器默认打开文件。
+  - `drop` 捕获阶段同步快照 `DataTransferItem`（`webkitGetAsEntry` 取得目录/文件入口，回退 `getAsFile`/`dt.files`），目录继续经 `walkEntry` 递归收集，散落文件直接编码，统一写入 `pendingDrop` Promise；AwAUI 画布监听仍触发 C# `AppStore.HandleDrop`，通过 `BrowserFileBridge.TakeDroppedAsync` 取回记录并 `OpenBrowserDroppedPick` 打开。
+  - `PicasaShell.PickDropEffect` 在浏览器对 `AppStore.CanAcceptDrop(data)` 的文件类数据把 `effectAllowed=none` 的合成拖放视为 Copy，保证测试与受限浏览器也能通过 C# 接受拖放。
+  - `tools/browser-smoke.mjs` 在原有文件夹上传冒烟后新增真实 `DataTransfer` 文件拖放验证。
+- **验证**：xUnit `FeatureTests` 新增 3 个用例（子文件夹扫描/自动刷新/持久化、启动文件载入同目录并选中目标且可翻页、设置页开关），全部 46 个测试通过；浏览器 Release 发布后 `tools/browser-smoke.mjs` 通过文件夹上传 + 真实 `DataTransfer` 文件拖放；旧式文件/目录合成拖放测试同时通过。

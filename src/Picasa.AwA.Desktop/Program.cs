@@ -7,6 +7,8 @@ namespace Picasa.AwA.Desktop;
 
 public static class Program
 {
+    // AwAUI's Win32 drop target and native file dialogs require OLE/COM in an STA apartment.
+    [STAThread]
     public static int Main(string[] args)
     {
         foreach (var arg in args)

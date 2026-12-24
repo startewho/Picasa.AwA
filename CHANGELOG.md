@@ -2,6 +2,14 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.16 桌面拖放修复、文件所在文件夹浏览、子文件夹设置与浏览器拖放
+
+- **桌面拖放修复**：`Picasa.AwA.Desktop` 入口补上 `[STAThread]`，使 Win32 OLE 拖放目标能够完成 `OleInitialize` / `RegisterDragDrop`；拖入文件夹与图片文件均可用，并保留拖放覆盖层。
+- **打开单张图片载入所在文件夹**：桌面双击关联文件、命令行文件参数、文件选择器单选及拖入单张图片时，自动扫描所在文件夹全部可查看图片，并选中打开的那一张；可直接在查看器中前后翻动。多选文件仍只打开所选集合。
+- **查看子文件夹设置**：设置窗口新增“浏览 → 查看子文件夹”开关（默认关闭），持久化到 `lists.txt` 的 `SUBFOLDERS` 项；桌面递归扫描（跳过隐藏/系统与重解析点，上限 20000 张）、Android SAF 递归目录、浏览器文件夹选择/拖放（记录显式 `SubfolderDepth`）统一生效。切换后当前文件夹列表自动刷新；查看器中切换会保留当前图片。
+- **浏览器拖放增强**：`picasa-browser.js` 在 `window` 捕获阶段统一接管文件与目录拖放，快照 `DataTransfer` 后递归读取目录；`dragenter/dragover` 显式 `preventDefault` 并设置 `dropEffect=copy`，C# 端对 HTML5 `effectAllowed=none` 的合成拖放也接受文件拖放；修复拖放后页面跳转风险。浏览器冒烟脚本新增真实 `DataTransfer` 文件拖放验证。
+- **验证**：xUnit 新增子文件夹持久化/刷新、启动文件载入同目录并选中目标、设置页子文件夹开关测试（46 个全部通过）；独立探测确认带 `[STAThread]` 时 `OleInitialize=0x00000000`（STA），缺少时 `apartment=MTA` 且 `OleInitialize=0x80010106`；桌面 Debug 构建通过；浏览器发布产物通过文件夹上传冒烟与文件/目录拖放（含真实 `DataTransfer`）验证。
+
 ## v0.15 PowerShell 按平台打包脚本
 - 新增统一入口 `tools/package.ps1`：支持 `-Platform windows|linux|android|browser|all`、`-Arch auto|x64|arm64|all`、`-Rid`、`-Version`、`-OutputDir`、`-PublishRoot`、`-SkipPublish` / `-SkipSmokeTest` / `-SkipTests`；自动执行测试、`dotnet publish`、桌面冒烟与打包。
 - 新增独立打包脚本（PowerShell）：`tools/ci/package-windows.ps1`（zip）、`package-linux.ps1`（纯 .NET `TarWriter` tar.gz，0755 可执行权限 + `.desktop` + 图标）、`package-android.ps1`（签名 APK + mapping）、`package-browser.ps1`（`wwwroot` 内容平铺 zip）。

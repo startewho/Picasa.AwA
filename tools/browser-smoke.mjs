@@ -148,11 +148,53 @@ try {
     console.error('Folder contents did not appear. Visible labels:\n' + (await labels()).join('\n'));
     exitCode = 1;
   }
+
+  // Drop an image through a real HTML5 DataTransfer (synthetic events report effectAllowed = 'none').
+  if (exitCode === 0) {
+    const dropResult = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 48; c.height = 36;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#0ea5e9'; ctx.fillRect(0, 0, 48, 36);
+      const bin = atob(c.toDataURL('image/png').split(',')[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], 'dropped-smoke.png', { type: 'image/png', lastModified: Date.now() });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const canvas = document.getElementById('app');
+      const r = canvas.getBoundingClientRect();
+      const init = { bubbles: true, cancelable: true, clientX: r.left + 400, clientY: r.top + 300, dataTransfer: dt };
+      const enter = new DragEvent('dragenter', init); canvas.dispatchEvent(enter);
+      const over = new DragEvent('dragover', init); canvas.dispatchEvent(over);
+      const drop = new DragEvent('drop', init); canvas.dispatchEvent(drop);
+      return { prevented: [enter.defaultPrevented, over.defaultPrevented, drop.defaultPrevented] };
+    });
+    if (dropResult.prevented.some((value) => !value)) {
+      console.error('Drag-and-drop default was not prevented:', JSON.stringify(dropResult));
+      exitCode = 1;
+    }
+    let dropped = false;
+    const dropDeadline = Date.now() + 20000;
+    while (Date.now() < dropDeadline) {
+      const text = (await labels()).join('\n');
+      if (text.includes('dropped-smoke.png') && text.includes('返回图库')) {
+        dropped = true;
+        break;
+      }
+      await page.waitForTimeout(400);
+    }
+    if (!dropped) {
+      console.error('Dropped file did not open in viewer. Visible labels:\n' + (await labels()).join('\n'));
+      exitCode = 1;
+    }
+  }
+
   if (errors.length > 0) {
     console.error('Browser errors:\n' + errors.slice(0, 20).join('\n'));
     exitCode = 1;
   }
-  if (exitCode === 0) console.log('Browser smoke test passed (folder upload + image library).');
+  if (exitCode === 0) console.log('Browser smoke test passed (folder upload + image library + drag-and-drop).');
 } catch (error) {
   console.error(error);
   exitCode = 1;

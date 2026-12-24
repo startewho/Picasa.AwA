@@ -65,6 +65,7 @@ public sealed class AppStore
     // ---- settings (Windows file associations + external "open with" apps)
     public State<bool> SettingsOpen { get; } = new(false);
     public State<bool> SettingsInSeparateWindow { get; } = new(false);
+    public State<bool> IncludeSubfolders { get; } = new(false);
     public State<IReadOnlyList<ExternalApp>> ExternalApps { get; } = new(Array.Empty<ExternalApp>());
     public State<IReadOnlyList<string>> AssociatedExtensions { get; } = new(Array.Empty<string>());
     public event Action? SettingsCloseRequested;
@@ -183,6 +184,8 @@ public sealed class AppStore
             }
             else if (raw == "THEME\tlight") light = true;
             else if (raw == "THEME\tdark") light = false;
+            else if (raw == "SUBFOLDERS\t1" || raw == "SUBFOLDERS\ttrue") IncludeSubfolders.Value = true;
+            else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
         }
         Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
@@ -195,7 +198,11 @@ public sealed class AppStore
         if (_listsPath is null) return;
         try
         {
-            var lines = new List<string> { IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark" };
+            var lines = new List<string>
+            {
+                IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark",
+                IncludeSubfolders.Peek() ? "SUBFOLDERS\t1" : "SUBFOLDERS\t0",
+            };
             foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
             foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
             foreach (var app in ExternalApps.Peek())
@@ -375,13 +382,14 @@ public sealed class AppStore
         Stage.SetEmpty();
     }
 
-    public async Task LoadFolderAsync(string path, bool enterFirst = false)
+    public async Task LoadFolderAsync(string path, bool enterFirst = false, string? focusFilePath = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         CancelScan();
         ResetForLibrary();
         var autoOpen = PicasaApplication.AutoOpenIndex;
         PicasaApplication.AutoOpenIndex = -1;
+        var includeSubfolders = IncludeSubfolders.Peek();
         var scanCts = new CancellationTokenSource();
         _scanCts = scanCts;
         var ct = scanCts.Token;
@@ -396,7 +404,7 @@ public sealed class AppStore
         Stage.SetEmpty();
         try
         {
-            var items = await Task.Run(() => EnumerateFolder(path, ct), ct).ConfigureAwait(false);
+            var items = await Task.Run(() => EnumerateFolder(path, includeSubfolders, ct), ct).ConfigureAwait(false);
             if (ct.IsCancellationRequested) return;
             Post(() =>
             {
@@ -416,7 +424,9 @@ public sealed class AppStore
                 StatusText.Value = Entries.Peek().Count == 0 ? "这个文件夹里没有可查看的图片" : "";
                 if (sorted.Count > 0)
                 {
-                    if (autoOpen >= 0) EnterViewer(Math.Clamp(autoOpen, 0, sorted.Count - 1));
+                    int focusIndex = focusFilePath is null ? -1 : IndexOfFilePath(sorted, focusFilePath);
+                    if (focusIndex >= 0) EnterViewer(focusIndex);
+                    else if (autoOpen >= 0) EnterViewer(Math.Clamp(autoOpen, 0, sorted.Count - 1));
                     else if (enterFirst) EnterViewer(0);
                 }
             });
@@ -435,23 +445,52 @@ public sealed class AppStore
         }
     }
 
-    private static IReadOnlyList<MediaItem> EnumerateFolder(string path, CancellationToken ct)
+    private static IReadOnlyList<MediaItem> EnumerateFolder(string path, bool includeSubfolders, CancellationToken ct)
     {
+        const int maxItems = 20000;
         var items = new List<MediaItem>();
-        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.TopDirectoryOnly))
+        string folderName = Path.GetFileName(path);
+        var pending = new Stack<string>();
+        pending.Push(path);
+        while (pending.Count > 0 && items.Count < maxItems)
         {
             ct.ThrowIfCancellationRequested();
-            var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
-            if (!FormatCatalog.IsKnownExtension(ext)) continue;
+            string current = pending.Pop();
             try
             {
-                var attrs = File.GetAttributes(file);
-                if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                if ((attrs & FileAttributes.Directory) != 0) continue;
-                items.Add(MediaItem.FromPath(file, Path.GetFileName(path)));
+                foreach (var file in Directory.EnumerateFiles(current, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (items.Count >= maxItems) break;
+                    ct.ThrowIfCancellationRequested();
+                    var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+                    if (!FormatCatalog.IsKnownExtension(ext)) continue;
+                    try
+                    {
+                        var attrs = File.GetAttributes(file);
+                        if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+                        if ((attrs & FileAttributes.Directory) != 0) continue;
+                        items.Add(MediaItem.FromPath(file, folderName));
+                    }
+                    catch { }
+                }
             }
-            catch { }
-            if (items.Count >= 20000) break;
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+            if (!includeSubfolders || items.Count >= maxItems) continue;
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(current, "*", SearchOption.TopDirectoryOnly))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var attrs = File.GetAttributes(sub);
+                        if ((attrs & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) != 0) continue;
+                        pending.Push(sub);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
         return items.OrderByDescending(i => i.ModifiedUtc).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -489,7 +528,7 @@ public sealed class AppStore
         }
     }
 
-    private async Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst)
+    private async Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst, string? openFilePath = null)
     {
         CancelScan();
         ResetForLibrary();
@@ -515,7 +554,16 @@ public sealed class AppStore
                 Entries.Value = sorted;
                 IsBusy.Value = false;
                 StatusText.Value = sorted.Count == 0 ? "这里还没有图片" : "";
-                if (enterFirst && sorted.Count > 0) EnterViewer(0);
+                if (sorted.Count > 0)
+                {
+                    if (!string.IsNullOrEmpty(openFilePath))
+                    {
+                        int target = IndexOfFilePath(sorted, openFilePath!);
+                        if (target >= 0) EnterViewer(target);
+                        else if (enterFirst) EnterViewer(0);
+                    }
+                    else if (enterFirst) EnterViewer(0);
+                }
             });
         }
         catch (OperationCanceledException) { }
@@ -573,11 +621,45 @@ public sealed class AppStore
         return q.ToArray();
     }
 
+    private static bool IsDesktopHost() => OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+
+    private static StringComparison FilePathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static bool IsSameFilePath(string? left, string right) =>
+        !string.IsNullOrEmpty(left) && string.Equals(left, right, FilePathComparison);
+
+    private static int IndexOfFilePath(IReadOnlyList<MediaEntry> entries, string path)
+    {
+        for (int i = 0; i < entries.Count; i++)
+            if (IsSameFilePath(entries[i].Item.FilePath, path)) return i;
+        return -1;
+    }
+
     public async Task OpenSingleFileAsync(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        var item = MediaItem.FromPath(path, Path.GetFileName(Path.GetDirectoryName(path)));
-        await LoadItemsAsync([item], LibrarySource.Picked, "已选择", Path.GetDirectoryName(path), enterFirst: true);
+        string fullPath = Path.GetFullPath(path);
+        string? folder = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+        {
+            bool includeSubfolders = IncludeSubfolders.Peek();
+            var scanned = await Task.Run(() => EnumerateFolder(folder, includeSubfolders, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
+            var items = scanned.ToList();
+            if (!items.Any(i => IsSameFilePath(i.FilePath, fullPath)))
+            {
+                try { items.Add(MediaItem.FromPath(fullPath, Path.GetFileName(folder))); }
+                catch { }
+            }
+            if (items.Count > 0)
+            {
+                string title = Path.GetFileName(folder);
+                if (string.IsNullOrWhiteSpace(title)) title = folder;
+                await LoadItemsAsync(items, LibrarySource.Folder, title, folder, enterFirst: false, openFilePath: fullPath);
+                return;
+            }
+        }
+        var item = MediaItem.FromPath(fullPath, Path.GetFileName(folder));
+        await LoadItemsAsync([item], LibrarySource.Picked, "已选择", folder, enterFirst: true, openFilePath: fullPath);
     }
 
     /// <summary>Cold-start entry: explicit path argument, or the user's Pictures folder when available.</summary>
@@ -672,6 +754,25 @@ public sealed class AppStore
     {
         SettingsInSeparateWindow.Value = false;
         if (SettingsOpen.Peek()) SettingsOpen.Value = false;
+    }
+
+    public void SetIncludeSubfolders(bool value)
+    {
+        if (IncludeSubfolders.Peek() == value) return;
+        IncludeSubfolders.Value = value;
+        SaveLists();
+        if (OperatingSystem.IsBrowser()) return;
+        string? folder = FolderPath.Peek();
+        if (string.IsNullOrWhiteSpace(folder) || Source.Peek() != LibrarySource.Folder || !Directory.Exists(folder)) return;
+        if (Screen.Peek() == AppScreen.Viewer)
+        {
+            string? activePath = ActiveItem()?.FilePath;
+            _ = LoadFolderAsync(folder!, enterFirst: false, focusFilePath: activePath);
+        }
+        else if (Screen.Peek() == AppScreen.Library)
+        {
+            _ = LoadFolderAsync(folder!, enterFirst: false);
+        }
     }
 
     public void RefreshFileAssociations()
@@ -913,16 +1014,19 @@ public sealed class AppStore
         }
     }
 
-    private static IReadOnlyList<MediaItem> BuildBrowserItems(BrowserFolderPick picked, string title)
+    private IReadOnlyList<MediaItem> BuildBrowserItems(BrowserFolderPick picked, string title)
     {
+        bool includeSubfolders = IncludeSubfolders.Peek();
         var items = new List<MediaItem>();
         foreach (var file in picked.Files)
         {
             var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
             if (!FormatCatalog.IsKnownExtension(ext)) continue;
+            if (!includeSubfolders && file.SubfolderDepth > 0) continue;
+            string relative = file.RelativePath.Replace('\\', '/');
             items.Add(new MediaItem
             {
-                Id = "folder:" + title + "/" + file.RelativePath.Replace('\\', '/'),
+                Id = "folder:" + title + "/" + relative,
                 Name = file.Name,
                 Location = file.RelativePath,
                 FilePath = null,
@@ -968,15 +1072,10 @@ public sealed class AppStore
                     return;
                 }
                 // SAF tree folder (Android): enumerate through the platform storage abstraction.
-                var files = await folder.GetFilesAsync().ConfigureAwait(false);
                 var picked = new List<MediaItem>();
-                foreach (var file in files)
-                {
-                    var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
-                    if (!FormatCatalog.IsKnownExtension(ext)) continue;
-                    picked.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
-                }
-                Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name, null, enterFirst: true));
+                await CollectStorageFolderAsync(folder, picked, IncludeSubfolders.Peek(), 0, CancellationToken.None).ConfigureAwait(false);
+                string folderTitle = string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name;
+                Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, folderTitle, null, enterFirst: true));
                 return;
             }
             if (result.Status == PickerStatus.Unsupported)
@@ -1007,6 +1106,11 @@ public sealed class AppStore
                 else if (result.Status == PickerStatus.Failed) Toast("选择图片失败：" + Short(result.Error?.Message ?? "", 80));
                 return;
             }
+            if (result.Value.Count == 1 && IsDesktopHost() && !string.IsNullOrWhiteSpace(result.Value[0].Path) && File.Exists(result.Value[0].Path))
+            {
+                await OpenSingleFileAsync(result.Value[0].Path).ConfigureAwait(false);
+                return;
+            }
             var items = new List<MediaItem>();
             foreach (var file in result.Value)
             {
@@ -1022,6 +1126,33 @@ public sealed class AppStore
         catch (Exception ex)
         {
             Toast("选择图片失败：" + Short(ex.Message, 80));
+        }
+    }
+
+    private static async Task CollectStorageFolderAsync(StorageFolder folder, List<MediaItem> picked, bool includeSubfolders, int depth, CancellationToken ct)
+    {
+        if (depth > 32 || picked.Count >= 20000) return;
+        ct.ThrowIfCancellationRequested();
+        IReadOnlyList<StorageFile> files;
+        try { files = await folder.GetFilesAsync().ConfigureAwait(false); }
+        catch { files = Array.Empty<StorageFile>(); }
+        foreach (var file in files)
+        {
+            if (picked.Count >= 20000) break;
+            ct.ThrowIfCancellationRequested();
+            var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
+            if (!FormatCatalog.IsKnownExtension(ext)) continue;
+            try { picked.Add(await CreatePickedItemAsync(file).ConfigureAwait(false)); }
+            catch { }
+        }
+        if (!includeSubfolders || picked.Count >= 20000) return;
+        IReadOnlyList<StorageFolder> children;
+        try { children = await folder.GetFoldersAsync().ConfigureAwait(false); }
+        catch { return; }
+        foreach (var child in children)
+        {
+            if (picked.Count >= 20000) break;
+            await CollectStorageFolderAsync(child, picked, true, depth + 1, ct).ConfigureAwait(false);
         }
     }
 
@@ -1824,6 +1955,11 @@ public sealed class AppStore
         }
         if (files.Count > 0)
         {
+            if (files.Count == 1 && IsDesktopHost())
+            {
+                _ = OpenSingleFileAsync(files[0]);
+                return;
+            }
             string folder = Path.GetDirectoryName(files[0]) ?? "";
             string folderName = "拖放打开";
             if (folder.Length > 0)

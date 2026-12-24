@@ -12,7 +12,8 @@ public sealed record BrowserPickedFile(
     string RelativePath,
     long SizeBytes,
     DateTime ModifiedUtc,
-    Func<CancellationToken, Task<Stream>> OpenReadAsync);
+    Func<CancellationToken, Task<Stream>> OpenReadAsync,
+    int SubfolderDepth = 0);
 
 /// <summary>Result of a browser folder pick. A null pick means the user cancelled.</summary>
 public sealed record BrowserFolderPick(string FolderName, IReadOnlyList<BrowserPickedFile> Files);

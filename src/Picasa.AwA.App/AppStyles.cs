@@ -2213,6 +2213,51 @@ internal static class AppStyles
             border: 1px solid var(--app-border);
         }
 
+        /* ---------- browsing preferences ---------- */
+
+        .browse-setting-card {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 13px;
+            padding: 14px 16px;
+            border-radius: 8px;
+            background-color: var(--app-panel);
+            border: 1px solid var(--app-border);
+        }
+
+        .browse-setting-icon {
+            width: 42px;
+            height: 42px;
+            border-radius: 6px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: rgba(79, 141, 247, .12);
+            border: 1px solid rgba(79, 141, 247, .22);
+            color: #8ec5ff;
+        }
+
+        .browse-setting-main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .browse-setting-title {
+            font-size: 13px;
+            font-weight: 650;
+            color: var(--app-text-strong);
+        }
+
+        .browse-setting-desc {
+            font-size: 11px;
+            color: var(--app-text-muted);
+        }
+
         /* ---------- add/edit dialog ---------- */
 
         .settings-dialog-scrim {

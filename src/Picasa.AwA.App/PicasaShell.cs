@@ -195,18 +195,20 @@ public sealed class PicasaShell : Component
         if (_store.SidebarOpen.Peek()) _store.SidebarOpen.Value = false;
     }
 
-    private static DragDropEffects PickDropEffect(DragDropEffects allowed)
+    private static DragDropEffects PickDropEffect(DragDropEffects allowed, DataTransfer data)
     {
         if ((allowed & DragDropEffects.Copy) != 0) return DragDropEffects.Copy;
         if ((allowed & DragDropEffects.Link) != 0) return DragDropEffects.Link;
         if ((allowed & DragDropEffects.Move) != 0) return DragDropEffects.Move;
+        // Synthetic HTML5 DataTransfer objects can report effectAllowed = none even when file items are present.
+        if (OperatingSystem.IsBrowser() && AppStore.CanAcceptDrop(data)) return DragDropEffects.Copy;
         return DragDropEffects.None;
     }
 
     private void OnRootDragEnter(DragEvent e)
     {
         if (!AppStore.CanAcceptDrop(e.Data)) return;
-        var effect = PickDropEffect(e.AllowedEffects);
+        var effect = PickDropEffect(e.AllowedEffects, e.Data);
         if (effect == DragDropEffects.None) return;
         e.Effect = effect;
         e.PreventDefault();
@@ -216,7 +218,7 @@ public sealed class PicasaShell : Component
     private void OnRootDragOver(DragEvent e)
     {
         if (!AppStore.CanAcceptDrop(e.Data)) return;
-        var effect = PickDropEffect(e.AllowedEffects);
+        var effect = PickDropEffect(e.AllowedEffects, e.Data);
         if (effect == DragDropEffects.None) return;
         e.Effect = effect;
         e.PreventDefault();
@@ -231,7 +233,7 @@ public sealed class PicasaShell : Component
     private void OnRootDrop(DragEvent e)
     {
         _store.SetDragOver(false);
-        var effect = PickDropEffect(e.AllowedEffects);
+        var effect = PickDropEffect(e.AllowedEffects, e.Data);
         if (effect == DragDropEffects.None) return;
         e.Effect = effect;
         e.PreventDefault();

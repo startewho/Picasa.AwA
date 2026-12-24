@@ -8,8 +8,9 @@ let counter = 0;
 let cancelActivePicker = null;
 let pendingDrop = null;
 
-// Directory drops need recursive traversal through webkitGetAsEntry; regular file drops stay handled by AwAUI.
-function encodeFileRecord(file, relativePath) {
+// File and directory drops are snapshotted synchronously in the window capture phase, then traversed
+// asynchronously through webkitGetAsEntry. AwAUI's canvas drop still fires so C# takes the pending payload.
+function encodeFileRecord(file, relativePath, subfolderDepth = 0) {
     const id = ++counter;
     files.set(id, file);
     const name = file.name || 'image';
@@ -23,52 +24,132 @@ function encodeFileRecord(file, relativePath) {
         size,
         Math.round(modified),
         encodeURIComponent(file.type || ''),
+        Math.max(0, subfolderDepth | 0),
     ].join(FIELD);
 }
 
-async function walkEntry(entry, prefix, records) {
+function relativeSubfolderDepth(relativePath) {
+    const parts = String(relativePath || '').replace(/\\/g, '/').split('/').filter((part) => part.length > 0);
+    // webkitRelativePath starts with the selected root folder name, so depth <= 1 means direct children.
+    return Math.max(0, parts.length - 2);
+}
+
+function readEntryFile(entry) {
+    return new Promise((resolve) => {
+        try { entry.file(resolve, () => resolve(null)); }
+        catch { resolve(null); }
+    });
+}
+
+async function walkEntry(entry, prefix, records, subfolderDepth = 0) {
     if (!entry) return;
     if (entry.isFile) {
-        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        const file = await readEntryFile(entry);
         if (!file) return;
         const relative = prefix ? prefix + '/' + (file.name || entry.name || 'image') : (file.name || entry.name || 'image');
-        records.push(encodeFileRecord(file, relative));
+        records.push(encodeFileRecord(file, relative, subfolderDepth));
         return;
     }
     if (!entry.isDirectory) return;
-    const dirPrefix = prefix ? prefix + '/' + entry.name : entry.name;
+    const isRoot = prefix.length === 0;
+    const dirPrefix = isRoot ? entry.name : prefix + '/' + entry.name;
+    const childDepth = isRoot ? 0 : subfolderDepth + 1;
     const reader = entry.createReader();
     while (true) {
         const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
         if (!batch || batch.length === 0) break;
-        for (const child of batch) await walkEntry(child, dirPrefix, records);
+        for (const child of batch) await walkEntry(child, dirPrefix, records, childDepth);
     }
 }
 
-async function collectDroppedEntries(roots) {
+function isFileDrag(dt) {
+    if (!dt) return false;
+    try {
+        if (dt.files && dt.files.length > 0) return true;
+    } catch { }
+    try {
+        if (dt.types) {
+            for (const type of Array.from(dt.types)) {
+                if (type === 'Files') return true;
+            }
+        }
+    } catch { }
+    try {
+        if (dt.items) {
+            for (const item of Array.from(dt.items)) {
+                if (item && item.kind === 'file') return true;
+            }
+        }
+    } catch { }
+    return false;
+}
+
+function snapshotDrop(dt) {
+    const snapshot = { entries: [], files: [] };
+    if (!dt) return snapshot;
+    try {
+        const items = dt.items ? Array.from(dt.items) : [];
+        for (const item of items) {
+            if (!item || item.kind !== 'file') continue;
+            let entry = null;
+            try {
+                if (typeof item.webkitGetAsEntry === 'function') entry = item.webkitGetAsEntry();
+            } catch { }
+            if (entry) { snapshot.entries.push(entry); continue; }
+            let file = null;
+            try {
+                if (typeof item.getAsFile === 'function') file = item.getAsFile();
+            } catch { }
+            if (file) snapshot.files.push(file);
+        }
+    } catch { }
+    if (snapshot.entries.length === 0 && snapshot.files.length === 0) {
+        try {
+            if (dt.files) {
+                for (const file of Array.from(dt.files)) {
+                    if (file) snapshot.files.push(file);
+                }
+            }
+        } catch { }
+    }
+    return snapshot;
+}
+
+async function collectDropRecords(snapshot) {
     const records = [];
-    for (const root of roots) await walkEntry(root, '', records);
+    for (const entry of snapshot.entries) {
+        if (!entry) continue;
+        if (entry.isFile) {
+            const file = await readEntryFile(entry);
+            if (file) records.push(encodeFileRecord(file, file.name || entry.name || 'image', 0));
+        } else {
+            await walkEntry(entry, '', records, 0);
+        }
+    }
+    for (const file of snapshot.files) {
+        if (!file) continue;
+        const relative = (file.webkitRelativePath || file.name || 'image').replace(/\\/g, '/');
+        const depth = file.webkitRelativePath ? relativeSubfolderDepth(relative) : 0;
+        records.push(encodeFileRecord(file, relative, depth));
+    }
     return records.length > 0 ? records.join(RECORD) : '\u0001';
 }
 
 if (typeof globalThis.addEventListener === 'function') {
-    // Capture phase on window runs before AwAUI's canvas drop listener; only take over when a directory is present.
+    // Keep the browser from navigating away when files/folders are dragged over the canvas.
+    const acceptFileDrag = (event) => {
+        if (!isFileDrag(event.dataTransfer)) return;
+        event.preventDefault();
+        try { event.dataTransfer.dropEffect = 'copy'; } catch { }
+    };
+    globalThis.addEventListener('dragenter', acceptFileDrag, true);
+    globalThis.addEventListener('dragover', acceptFileDrag, true);
     globalThis.addEventListener('drop', (event) => {
         try {
-            const dt = event.dataTransfer;
-            const items = dt && dt.items ? Array.from(dt.items) : [];
-            const roots = [];
-            let hasDirectory = false;
-            for (const item of items) {
-                if (!item || item.kind !== 'file' || typeof item.webkitGetAsEntry !== 'function') continue;
-                const entry = item.webkitGetAsEntry();
-                if (!entry) continue;
-                if (entry.isDirectory) hasDirectory = true;
-                roots.push(entry);
-            }
-            if (!hasDirectory || roots.length === 0) return;
+            const snapshot = snapshotDrop(event.dataTransfer);
+            if (snapshot.entries.length === 0 && snapshot.files.length === 0) return;
             event.preventDefault();
-            pendingDrop = collectDroppedEntries(roots);
+            pendingDrop = collectDropRecords(snapshot);
         } catch { /* fall back to AwAUI's normal file drop handling */ }
     }, true);
 }
@@ -138,7 +219,9 @@ export async function pickFolder() {
         for (const file of selected) {
             if (!file) continue;
             const name = file.name || 'image';
-            records.push(encodeFileRecord(file, file.webkitRelativePath || name));
+            const relative = (file.webkitRelativePath || name).replace(/\\/g, '/');
+            const depth = file.webkitRelativePath ? relativeSubfolderDepth(relative) : 0;
+            records.push(encodeFileRecord(file, relative, depth));
         }
         return records.join(RECORD);
     } catch (error) {

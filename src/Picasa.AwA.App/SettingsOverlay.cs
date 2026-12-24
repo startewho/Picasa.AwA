@@ -48,6 +48,7 @@ internal sealed class SettingsView : Component
 {
     private const string AssociationSection = "associations";
     private const string ExternalAppsSection = "external";
+    private const string BrowsingSection = "browsing";
 
     private readonly State<string> _section = new(AssociationSection);
     private readonly State<string> _filter = new("all");
@@ -123,6 +124,7 @@ internal sealed class SettingsView : Component
             new Text("偏好设置") { Class = "settings-kicker" },
             NavButton(AssociationSection, "文件关联", ArcIcons.FileImage, associationSupported ? associatedCount.ToString(CultureInfo.InvariantCulture) : "", section == AssociationSection),
             NavButton(ExternalAppsSection, "用其他软件打开", ArcIcons.ExternalLink, apps.Count > 0 ? apps.Count.ToString(CultureInfo.InvariantCulture) : "", section == ExternalAppsSection),
+            NavButton(BrowsingSection, "浏览", ArcIcons.Folder, "", section == BrowsingSection),
             new Div { Class = "settings-nav-spacer" },
         };
         if (Embedded)
@@ -179,9 +181,10 @@ internal sealed class SettingsView : Component
         int totalExtensions)
     {
         bool association = section == AssociationSection;
+        bool browsing = section == BrowsingSection;
         var head = new NodeList
         {
-            new Text(association ? "文件关联" : "用其他软件打开") { Class = "settings-main-title" },
+            new Text(association ? "文件关联" : browsing ? "浏览" : "用其他软件打开") { Class = "settings-main-title" },
             new Div { Class = "topbar-spacer" },
         };
         if (association)
@@ -189,14 +192,14 @@ internal sealed class SettingsView : Component
             if (associationSupported)
                 head.Add(SettingsAction("默认应用设置", ArcIcons.ExternalLink, ButtonVariant.Ghost, () => store.OpenDefaultAppsSettings(), "settings-action-default-apps"));
         }
-        else
+        else if (!browsing)
         {
             head.Add(SettingsAction("添加程序", ArcIcons.Plus, ButtonVariant.Primary, () => OpenDialog(store, -1), "settings-action-add-app"));
         }
         var mainHead = new Div { Class = "settings-main-head", Children = head };
         Node content = association
             ? BuildAssociationsSection(store, associated, associationSupported, associatedCount, totalExtensions)
-            : BuildExternalAppsSection(store, apps);
+            : browsing ? BuildBrowsingSection(store) : BuildExternalAppsSection(store, apps);
         return new Div
         {
             Class = "settings-main",
@@ -350,6 +353,42 @@ internal sealed class SettingsView : Component
             });
         }
         return new Div { Class = "settings-section", Children = sectionChildren };
+    }
+
+    private Node BuildBrowsingSection(AppStore store)
+    {
+        var card = new Card
+        {
+            Class = "browse-setting-card",
+            Children =
+            [
+                new Div
+                {
+                    Class = "browse-setting-icon",
+                    Children = [new Icon(ArcIcons.FolderOpen) { Size = "18px" }],
+                },
+                new Div
+                {
+                    Class = "browse-setting-main",
+                    Children =
+                    [
+                        new Text("查看子文件夹") { Class = "browse-setting-title" },
+                        new Text("打开或拖入文件夹时包含子文件夹中的图片") { Class = "browse-setting-desc" },
+                    ],
+                },
+                new Switch
+                {
+                    Class = "settings-subfolders-switch",
+                    Checked = store.IncludeSubfolders.Value,
+                    OnCheckedChange = value => store.SetIncludeSubfolders(value),
+                },
+            ],
+        };
+        return new Div
+        {
+            Class = "settings-section",
+            Children = [card],
+        };
     }
 
     private Node BuildExternalAppsSection(AppStore store, IReadOnlyList<ExternalApp> apps)
