@@ -287,6 +287,8 @@ public sealed class UiTests
         ClickAt(s, actual!.GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => ByClass(s, "zoom-chip")?.TextContent.Contains("100%") == true, 12000), "zoom did not switch to 100%");
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-note") is null, 20000), "full-resolution detail was not loaded after zooming to 100%");
+        // Switching from the downscaled preview to full detail must keep the visual zoom stable.
+        Assert.Contains("100%", ByClass(s, "zoom-chip")!.TextContent);
         var text = s.Root.RootElement.TextContent;
         Assert.Contains("4000×3000", text);
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,7 @@ namespace Picasa.AwA.Imaging;
 /// <summary>One decoded animation frame. The Bitmap is owned by the callback receiver (dispose it when replaced/discarded).</summary>
 public sealed record AnimationFrame(int Index, int FrameCount, int Loop, Bitmap Image, TimeSpan Duration);
 
-/// <summary>Result of a direct-to-bitmap decode; the Bitmap is owned by the caller.</summary>
+/// <summary>Result of a direct-to-bitmap decode; the Bitmap and optional display levels are owned by the caller.</summary>
 public sealed record BitmapDecodeResult(
     Bitmap Bitmap,
     int SourceWidth,
@@ -23,7 +24,21 @@ public sealed record BitmapDecodeResult(
     bool WasDownscaled,
     int ScaleDenominator,
     bool ToneMapped,
-    string? Note);
+    string? Note)
+{
+    /// <summary>Prebuilt downscaled display levels (owned); empty unless requested at decode time.</summary>
+    public IReadOnlyList<Bitmap> Levels { get; init; } = Array.Empty<Bitmap>();
+
+    /// <summary>Disposes the base Bitmap and every display level.</summary>
+    public void DisposeAll()
+    {
+        foreach (var level in Levels)
+        {
+            try { level.Dispose(); } catch { }
+        }
+        Bitmap.Dispose();
+    }
+}
 
 public sealed partial class ImageCodecService
 {
@@ -32,7 +47,7 @@ public sealed partial class ImageCodecService
     /// No intermediate decoded-image or byte[] copy exists on the normal 8-bit path, which roughly cuts
     /// peak memory to the destination bitmap + codec working buffers.
     /// </summary>
-    public async Task<BitmapDecodeResult> DecodeFrameToBitmapAsync(MediaItem item, int frameIndex, long maxPixels, CancellationToken ct = default)
+    public async Task<BitmapDecodeResult> DecodeFrameToBitmapAsync(MediaItem item, int frameIndex, long maxPixels, CancellationToken ct = default, bool buildDisplayLevels = false)
     {
         maxPixels = Math.Max(65_536, maxPixels);
         return await Task.Run(async () =>
@@ -49,16 +64,28 @@ public sealed partial class ImageCodecService
             int sd = ChooseScale(info, maxPixels, targetEdge: 0);
             var options = new DecodeOptions { ApplyOrientation = true, ScaleDenominator = sd };
             var bmp = DecodeFrameToNewBitmap(frame, options, ct, out bool toneMapped);
-            if ((double)bmp.Width * bmp.Height > maxPixels * 1.05)
+            try
             {
-                int edge = (int)Math.Sqrt(maxPixels);
-                var (tw, th) = PixelOps.FitWithin(bmp.Width, bmp.Height, edge);
-                var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
-                bmp.Dispose();
-                bmp = shrunk;
+                if ((double)bmp.Width * bmp.Height > maxPixels * 1.05)
+                {
+                    int edge = (int)Math.Sqrt(maxPixels);
+                    var (tw, th) = PixelOps.FitWithin(bmp.Width, bmp.Height, edge);
+                    var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
+                    bmp.Dispose();
+                    bmp = shrunk;
+                }
+                bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
+                var levels = buildDisplayLevels ? BitmapPyramid.BuildLevels(bmp) : Array.Empty<Bitmap>();
+                return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? "HDR/浮点已色调映射到 SDR" : null)
+                {
+                    Levels = levels,
+                };
             }
-            bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
-            return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? "HDR/浮点已色调映射到 SDR" : null);
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
         }, ct).ConfigureAwait(false);
     }
 

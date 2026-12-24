@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -37,6 +38,13 @@ public sealed class StageController
     private int _lastZoomPercent = int.MinValue;
     private bool _lastFitMode;
     private PointerDragSession<(ViewportTransform Start, double StartX, double StartY)> _drag = new();
+    private readonly List<Bitmap> _levels = new();
+    private ViewportTransform _zoomTarget = new(1, 0, 0);
+    private bool _zoomAnimating;
+    private IDisposable? _zoomFrame;
+    private int _zoomAnimGen;
+    private TimeSpan _lastZoomTick = TimeSpan.MinValue;
+    private TimeSpan _lastZoomNotify = TimeSpan.MinValue;
 
     public event Action<double, bool>? ZoomChanged;
 
@@ -46,7 +54,8 @@ public sealed class StageController
     public bool HasImage => _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
     public bool IsPlaceholder => _isPlaceholder;
     public bool IsFitMode => _fitMode;
-    public double ZoomPercent => ViewportMath.ZoomPercent(_transform.Scale, _dpr);
+    // Zoom is reported relative to full source pixels, so it stays stable when a lower-res preview is replaced by detail.
+    public double ZoomPercent => _transform.Scale * Math.Max(0.01, _dpr) * _decodedFraction * 100.0;
     public Bitmap? Bitmap => _bitmap;
     public int ImageWidth => _imageWidth;
     public int ImageHeight => _imageHeight;
@@ -65,17 +74,35 @@ public sealed class StageController
 
     public void Detach()
     {
+        CancelZoomAnimation();
         _drag.End();
-        var old = _ownsBitmap ? _bitmap : null;
+        RetireCurrentOwned();
         _bitmap = null;
         _imageWidth = 0;
         _imageHeight = 0;
         _ownsBitmap = false;
         _isPlaceholder = false;
         _canUpgradeDetail = false;
-        Retire(old);
         _surface = null;
         _root = null;
+    }
+
+    private void RetireCurrentOwned()
+    {
+        if (_ownsBitmap) Retire(_bitmap);
+        foreach (var level in _levels) Retire(level);
+        _levels.Clear();
+    }
+
+    private void CancelZoomAnimation()
+    {
+        _zoomAnimGen++;
+        _zoomFrame?.Dispose();
+        _zoomFrame = null;
+        _zoomAnimating = false;
+        _zoomTarget = _transform;
+        _lastZoomTick = TimeSpan.MinValue;
+        _lastZoomNotify = TimeSpan.MinValue;
     }
 
     public void SetStageTheme(bool light)
@@ -104,7 +131,8 @@ public sealed class StageController
 
     public void SetEmpty(Bitmap? placeholder = null)
     {
-        if (_ownsBitmap && !ReferenceEquals(_bitmap, placeholder)) Retire(_bitmap);
+        CancelZoomAnimation();
+        RetireCurrentOwned();
         _bitmap = placeholder;
         _imageWidth = placeholder?.Width ?? 0;
         _imageHeight = placeholder?.Height ?? 0;
@@ -116,6 +144,7 @@ public sealed class StageController
         _fitMode = true;
         _needsFit = true;
         _drag.End();
+        _zoomTarget = _transform;
         Invalidate();
     }
 
@@ -131,9 +160,26 @@ public sealed class StageController
         bool preserveView = false,
         bool ownsBitmap = false,
         bool canUpgradeDetail = false,
-        double decodedFraction = 1.0)
+        double decodedFraction = 1.0,
+        IReadOnlyList<Bitmap>? levels = null,
+        bool reusePreviousAsLevels = false)
     {
-        if (_ownsBitmap && !ReferenceEquals(_bitmap, bitmap)) Retire(_bitmap);
+        double oldWidth = _imageWidth;
+        double oldFraction = _decodedFraction;
+        bool inherit = preserveView && reusePreviousAsLevels && _ownsBitmap && _bitmap is not null && !ReferenceEquals(_bitmap, bitmap);
+        List<Bitmap>? inherited = null;
+        if (inherit)
+        {
+            inherited = new List<Bitmap>();
+            if (_bitmap is not null) inherited.Add(_bitmap);
+            inherited.AddRange(_levels);
+            _levels.Clear();
+        }
+        else
+        {
+            RetireCurrentOwned();
+        }
+
         _bitmap = bitmap;
         _imageWidth = width;
         _imageHeight = height;
@@ -143,17 +189,78 @@ public sealed class StageController
         _decodedFraction = decodedFraction > 0 ? decodedFraction : 1.0;
         if (!preserveView) _detailRequested = false;
         _drag.End();
+
+        if (ownsBitmap)
+        {
+            var nextLevels = new List<Bitmap>();
+            if (inherited is not null)
+            {
+                foreach (var lv in inherited)
+                {
+                    if (lv.Width < bitmap.Width && lv.Height < bitmap.Height) nextLevels.Add(lv);
+                    else Retire(lv);
+                }
+            }
+            if (levels is not null)
+            {
+                foreach (var lv in levels)
+                {
+                    if (!ReferenceEquals(lv, bitmap) && lv.Width < bitmap.Width && lv.Height < bitmap.Height) nextLevels.Add(lv);
+                    else Retire(lv);
+                }
+            }
+            nextLevels.Sort(static (a, b) => b.Width != a.Width ? b.Width.CompareTo(a.Width) : b.Height.CompareTo(a.Height));
+            for (int i = nextLevels.Count - 1; i > 0; i--)
+            {
+                if (nextLevels[i].Width == nextLevels[i - 1].Width && nextLevels[i].Height == nextLevels[i - 1].Height)
+                {
+                    Retire(nextLevels[i]);
+                    nextLevels.RemoveAt(i);
+                }
+            }
+            _levels.AddRange(nextLevels);
+        }
+        else
+        {
+            if (inherited is not null) { foreach (var lv in inherited) Retire(lv); }
+            if (levels is not null) { foreach (var lv in levels) Retire(lv); }
+        }
+
         if (!preserveView)
         {
+            CancelZoomAnimation();
             _fitMode = true;
             _needsFit = true;
+        }
+        else if (!reusePreviousAsLevels)
+        {
+            CancelZoomAnimation();
+        }
+        if (preserveView && oldWidth > 0 && bitmap.Width > 0)
+        {
+            // Keep the on-screen image rect stable when switching between preview/detail or pages of a
+            // different decoded resolution: zoom percent is source-relative, so scale compensates by fractions.
+            double factor = oldFraction > 0 && _decodedFraction > 0 ? oldFraction / _decodedFraction : oldWidth / bitmap.Width;
+            if (Math.Abs(factor - 1.0) > 1e-9)
+            {
+                _transform = _transform with { Scale = _transform.Scale * factor };
+                if (_zoomAnimating) _zoomTarget = _zoomTarget with { Scale = _zoomTarget.Scale * factor };
+            }
         }
         RecalculateScales();
         if (_hasViewport)
         {
-            if (_fitMode) _transform = ViewportMath.FitTransform(_viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _dpr);
+            if (_fitMode) _transform = ComputeFitTransform();
             else _transform = ViewportMath.Constrain(_transform with { Scale = Math.Clamp(_transform.Scale, _minScale, _maxScale) }, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
             _needsFit = false;
+        }
+        if (!_zoomAnimating)
+        {
+            _zoomTarget = _transform;
+        }
+        else
+        {
+            _zoomTarget = ViewportMath.Constrain(_zoomTarget with { Scale = Math.Clamp(_zoomTarget.Scale, _minScale, _maxScale) }, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
         }
         Invalidate();
         if (!preserveView) NotifyZoom(force: true);
@@ -163,7 +270,7 @@ public sealed class StageController
     /// <summary>Swap the bitmap for an animation frame while keeping the current transform.</summary>
     public void SetAnimationFrame(Bitmap bitmap, int width, int height, bool ownsBitmap = true)
     {
-        if (_ownsBitmap && !ReferenceEquals(_bitmap, bitmap)) Retire(_bitmap);
+        RetireCurrentOwned();
         _bitmap = bitmap;
         _imageWidth = width;
         _imageHeight = height;
@@ -178,13 +285,15 @@ public sealed class StageController
     public void Fit()
     {
         if (!HasImage) return;
+        CancelZoomAnimation();
         _fitMode = true;
         _needsFit = true;
         if (_hasViewport)
         {
-            _transform = ViewportMath.FitTransform(_viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _dpr);
+            _transform = ComputeFitTransform();
             _needsFit = false;
         }
+        _zoomTarget = _transform;
         Invalidate();
         NotifyZoom(force: true);
     }
@@ -192,12 +301,14 @@ public sealed class StageController
     public void ActualSize()
     {
         if (!HasImage) return;
+        CancelZoomAnimation();
         EnsureViewport();
-        var target = ViewportMath.ScaleAt100Percent(_dpr);
+        var target = ViewportMath.ScaleAt100Percent(_dpr) / Math.Max(1e-6, _decodedFraction);
         _transform = ViewportMath.CenterAtScale(_transform, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, target);
         _transform = ViewportMath.Constrain(_transform, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
         _fitMode = false;
         _needsFit = false;
+        _zoomTarget = _transform;
         Invalidate();
         NotifyZoom(force: true);
     }
@@ -205,22 +316,25 @@ public sealed class StageController
     public void ZoomBy(double factor)
     {
         if (!HasImage) return;
+        CancelZoomAnimation();
         EnsureViewport();
         _transform = ViewportMath.ZoomAt(_transform, _viewportWidth / 2.0, _viewportHeight / 2.0, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
         _fitMode = false;
         _needsFit = false;
+        _zoomTarget = _transform;
         Invalidate();
-        NotifyZoom();
+        NotifyZoom(force: true);
     }
 
     public void ToggleFitActual(double anchorX, double anchorY)
     {
         if (!HasImage) return;
+        CancelZoomAnimation();
         EnsureViewport();
         var nearFit = _fitMode || Math.Abs(_transform.Scale - _fitScale) <= _fitScale * 0.015;
         if (nearFit)
         {
-            var target = ViewportMath.ScaleAt100Percent(_dpr);
+            var target = ViewportMath.ScaleAt100Percent(_dpr) / Math.Max(1e-6, _decodedFraction);
             _transform = ViewportMath.ZoomTo(_transform, target, anchorX, anchorY, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
             _fitMode = false;
         }
@@ -228,30 +342,104 @@ public sealed class StageController
         {
             _fitMode = true;
             _needsFit = true;
-            _transform = ViewportMath.FitTransform(_viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _dpr);
+            _transform = ComputeFitTransform();
             _needsFit = false;
         }
+        _zoomTarget = _transform;
         Invalidate();
         NotifyZoom(force: true);
     }
 
+    /// <summary>
+    /// Accumulates wheel input into a target transform and eases toward it once per frame so discrete wheel
+    /// notches (and high-rate touchpad/precision wheels) produce smooth, coalesced zoom motion.
+    /// </summary>
     public bool WheelAt(double x, double y, double deltaY)
     {
         if (!HasImage) return false;
         EnsureViewport();
         var factor = ViewportMath.WheelFactor(deltaY);
-        _transform = ViewportMath.ZoomAt(_transform, x, y, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
+        if (Math.Abs(factor - 1.0) < 1e-9) return true;
+        if (!_zoomAnimating)
+        {
+            _zoomTarget = _transform;
+            _zoomAnimating = true;
+            _lastZoomTick = TimeSpan.MinValue;
+            _lastZoomNotify = TimeSpan.MinValue;
+        }
+        else
+        {
+            _zoomTarget = ViewportMath.Constrain(_zoomTarget, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
+        }
+        _zoomTarget = ViewportMath.ZoomAt(_zoomTarget, x, y, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
         _fitMode = false;
         _needsFit = false;
+        NotifyZoom();
+        ScheduleZoomTick();
+        return true;
+    }
+
+    private void ScheduleZoomTick()
+    {
+        if (!_zoomAnimating) return;
+        if (_zoomFrame is not null) return;
+        if (_root?.Clock is not { } clock)
+        {
+            _transform = _zoomTarget;
+            _zoomAnimating = false;
+            Invalidate();
+            NotifyZoom(force: true);
+            return;
+        }
+        int gen = _zoomAnimGen;
+        _zoomFrame = clock.ScheduleFrame(() => OnZoomFrame(gen));
+    }
+
+    private void OnZoomFrame(int gen)
+    {
+        _zoomFrame = null;
+        if (gen != _zoomAnimGen || !_zoomAnimating) return;
+        if (_root?.Clock is not { } clock)
+        {
+            _transform = _zoomTarget;
+            _zoomAnimating = false;
+            Invalidate();
+            NotifyZoom(force: true);
+            return;
+        }
+        var now = clock.Now;
+        double dt = _lastZoomTick == TimeSpan.MinValue ? 1.0 / 60.0 : Math.Clamp((now - _lastZoomTick).TotalSeconds, 0.001, 0.05);
+        _lastZoomTick = now;
+        // Exponential ease-out with a 60 ms time constant: responsive start, settles in ~150-200 ms.
+        const double tau = 0.06;
+        double k = 1.0 - Math.Exp(-dt / tau);
+        var cur = _transform;
+        var target = _zoomTarget;
+        double curLog = Math.Log(Math.Max(1e-9, cur.Scale));
+        double targetLog = Math.Log(Math.Max(1e-9, target.Scale));
+        double logScale = curLog + (targetLog - curLog) * k;
+        double tx = cur.Tx + (target.Tx - cur.Tx) * k;
+        double ty = cur.Ty + (target.Ty - cur.Ty) * k;
+        bool done = Math.Abs(targetLog - logScale) < 0.0015 && Math.Abs(target.Tx - tx) < 0.35 && Math.Abs(target.Ty - ty) < 0.35;
+        if (done)
+        {
+            _transform = target;
+            _zoomAnimating = false;
+            Invalidate();
+            NotifyZoom(force: true);
+            return;
+        }
+        _transform = ViewportMath.Constrain(new ViewportTransform(Math.Exp(logScale), tx, ty), _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
         Invalidate();
         NotifyZoom();
-        return true;
+        ScheduleZoomTick();
     }
 
     public void PointerDown(Element captureTarget, PointerEvent e)
     {
         if (!HasImage) return;
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
+        CancelZoomAnimation();
         EnsureViewport();
         _drag.Begin(captureTarget, e, (_transform, e.Position.X, e.Position.Y));
     }
@@ -301,13 +489,21 @@ public sealed class StageController
             {
                 if (_fitMode || _needsFit)
                 {
-                    _transform = ViewportMath.FitTransform(vw, vh, _imageWidth, _imageHeight, _dpr);
+                    _transform = ComputeFitTransform();
                     _needsFit = false;
                 }
                 else
                 {
                     _transform = ViewportMath.Constrain(_transform, vw, vh, _imageWidth, _imageHeight);
                 }
+            }
+            if (_zoomAnimating)
+            {
+                _zoomTarget = ViewportMath.Constrain(_zoomTarget with { Scale = Math.Clamp(_zoomTarget.Scale, _minScale, _maxScale) }, vw, vh, _imageWidth, _imageHeight);
+            }
+            else
+            {
+                _zoomTarget = _transform;
             }
             ScheduleZoomNotification();
         }
@@ -318,8 +514,25 @@ public sealed class StageController
         double h = _imageHeight * _transform.Scale;
         if (w < 0.5 || h < 0.5) return;
         var dest = new Rect((float)x, (float)y, (float)w, (float)h);
-        dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 2), Color.FromRgba(0, 0, 0, _lightStage ? (byte)26 : (byte)70));
-        dc.DrawImage(_bitmap, dest, ImageSampling.Linear);
+        dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 4), Color.FromRgba(0, 0, 0, _lightStage ? (byte)26 : (byte)70));
+        dc.DrawImage(SelectDisplayBitmap(w, dpr), dest, ImageSampling.Linear);
+    }
+
+    /// <summary>
+    /// Picks the largest prebuilt pyramid level that will not make AwAUI synthesize a mip level (level &gt; 0)
+    /// during rendering; drawing level 0 directly keeps zoom frames fast and hitch-free.
+    /// </summary>
+    private Bitmap SelectDisplayBitmap(double displayLogicalWidth, double dpr)
+    {
+        var baseBitmap = _bitmap!;
+        if (_levels.Count == 0 || displayLogicalWidth <= 0 || dpr <= 0) return baseBitmap;
+        double maxSourceWidth = displayLogicalWidth * dpr * 1.36; // safely below AwAUI's sqrt(2) mip threshold
+        if (baseBitmap.Width <= maxSourceWidth) return baseBitmap;
+        foreach (var level in _levels)
+        {
+            if (level.Width <= maxSourceWidth) return level;
+        }
+        return _levels[^1];
     }
 
     private void EnsureViewport()
@@ -328,12 +541,27 @@ public sealed class StageController
         RecalculateScales();
     }
 
+    private ViewportTransform ComputeFitTransform()
+    {
+        if (_imageWidth <= 0 || _imageHeight <= 0 || _viewportWidth <= 0 || _viewportHeight <= 0) return _transform;
+        double sourceW = _imageWidth / Math.Max(1e-6, _decodedFraction);
+        double sourceH = _imageHeight / Math.Max(1e-6, _decodedFraction);
+        double sourceScale = ViewportMath.FitScale(_viewportWidth, _viewportHeight, sourceW, sourceH, _dpr);
+        double bitmapScale = sourceScale / Math.Max(1e-6, _decodedFraction);
+        return ViewportMath.Center(_viewportWidth, _viewportHeight, _imageWidth, _imageHeight, bitmapScale);
+    }
+
     private void RecalculateScales()
     {
         if (_imageWidth <= 0 || _imageHeight <= 0 || !_hasViewport) return;
-        _fitScale = ViewportMath.FitScale(_viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _dpr);
-        _minScale = ViewportMath.MinScale(_fitScale, _dpr);
-        _maxScale = ViewportMath.MaxScale(_dpr);
+        double fraction = Math.Max(1e-6, _decodedFraction);
+        double sourceW = _imageWidth / fraction;
+        double sourceH = _imageHeight / fraction;
+        double fitSource = ViewportMath.FitScale(_viewportWidth, _viewportHeight, sourceW, sourceH, _dpr);
+        _fitScale = fitSource / fraction;
+        double scale100 = ViewportMath.ScaleAt100Percent(_dpr) / fraction;
+        _minScale = Math.Min(_fitScale, scale100 * ViewportMath.MinZoomFactor);
+        _maxScale = scale100 * ViewportMath.MaxZoomFactor;
     }
 
     private void Invalidate() => _surface?.InvalidatePaint();
@@ -341,22 +569,26 @@ public sealed class StageController
     private void NotifyZoom(bool force = false)
     {
         if (!HasImage) return;
+        RequestDetailIfNeeded();
         var percent = ZoomPercent;
         int rounded = (int)Math.Round(percent * 10);
-        if (force || rounded != _lastZoomPercent || _fitMode != _lastFitMode)
+        if (!force && rounded == _lastZoomPercent && _fitMode == _lastFitMode) return;
+        if (!force && _zoomAnimating && _root?.Clock is { } clock)
         {
-            _lastZoomPercent = rounded;
-            _lastFitMode = _fitMode;
-            ZoomChanged?.Invoke(percent, _fitMode);
+            var now = clock.Now;
+            if (_lastZoomNotify != TimeSpan.MinValue && now - _lastZoomNotify < TimeSpan.FromMilliseconds(45)) return;
+            _lastZoomNotify = now;
         }
-        RequestDetailIfNeeded();
+        _lastZoomPercent = rounded;
+        _lastFitMode = _fitMode;
+        ZoomChanged?.Invoke(percent, _fitMode);
     }
 
     private void RequestDetailIfNeeded()
     {
         if (!_canUpgradeDetail || _detailRequested || !HasImage || !_hasViewport || _decodedFraction <= 0) return;
-        // Physical magnification of the decoded bitmap: > 1.15 means it is visibly upscaled on screen.
-        double ratio = (_transform.Scale * _dpr) / _decodedFraction;
+        // Physical magnification of the decoded preview bitmap: > 1.15 means it is visibly upscaled on screen.
+        double ratio = _transform.Scale * _dpr;
         if (ratio > 1.15)
         {
             _detailRequested = true;

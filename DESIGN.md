@@ -117,6 +117,21 @@
   - 本地产物：`artifacts/publish/browser-wasm/wwwroot`（约 28 MB，含 `.br`/`.gz` 预压缩）；文档截图新增 `docs/screenshots/wasm-library.png`、`wasm-heic-info.png`、`wasm-mobile-viewer.png`。
 - **已知限制**：浏览器不能访问任意本地路径或持久目录句柄，文件夹通过 `webkitdirectory` 上传式选择器一次性读取（递归包含子目录，无法自动恢复上次目录/监听磁盘变化）；最近/收藏/主题不跨刷新持久化（会话内可用）；单文件 ≤ 256 MB 且每次解码整文件读入内存；默认非 AOT 解释执行 WASM；Firefox/Safari/移动真机与 WASM AOT 尚未验证。
 
+### 0.13 滚轮缩放流畅度优化（v0.6）
+
+- **问题定位**：用 24MP JPEG（6MP 预览位图 3000×2000）在 1200×800 无头软件渲染查看器中逐帧发送滚轮事件实测：普通帧约 2.5–6ms，但缩放跨过 AwAUI `ImagePlan` 的 mip 层级阈值时，会在 UI 线程同步执行 `ImagePlan.BuildLevel` 扫描整张 6MP 位图并重建纹理，单帧 `raster` 达 **36–37ms**（每跨一个层级掉 2–3 帧）；同时每个滚轮格一次应用约 1.24× 的离散跳变，视觉上也呈现“掉帧/跳帧”感。另发现原 `RequestDetailIfNeeded` 公式多除了一次 `decodedFraction`、且 `SetImage` 清晰度提升时保留位图缩放系数，导致细节切换时画面尺寸与 100% 读数发生跳变。
+- **优化措施**：
+  1. **显示位图金字塔**：`Picasa.AwA.Imaging.BitmapPyramid` 在解码后台任务中用快速 2×2 盒式滤波（预乘 BGRA，奇数边按实际像素数平均）从当前位图逐级降到 64px，随 `BitmapDecodeResult.Levels` 返回；`StageController.SelectDisplayBitmap` 按 `displayWidth × dpr × 1.36`（安全低于 AwAUI 的 √2 mip 阈值）选择最大可用层级直接以 level-0 绘制，使 UI 线程不再触发 `BuildLevel`。
+  2. **清晰度切换复用层级**：`UpgradeResolutionAsync` 传入 `reusePreviousAsLevels: true`，`StageController.SetImage` 将旧预览位图及旧金字塔按尺寸降序复用为新细节位图的低层级（不再释放重建）；细节位图仅在显示尺寸真正接近其原始像素时才被选用。
+  3. **缩放手感/语义修正**：缩放百分比改为源像素相对值 `Scale × dpr × decodedFraction × 100`；适应窗口按源图尺寸（含 100% 上限）计算位图缩放；`ActualSize` 以源像素 1:1 为目标缩放；`preserveView` 切换预览/细节或不同分辨率页面时按 `oldFraction / newFraction` 补偿 `_transform.Scale` 与动画目标，保持屏幕画面矩形和百分比读数不变。`RequestDetailIfNeeded` 改为位图物理放大率 `Scale × dpr > 1.15`（即预览位图真正被放大显示时才提升），避免过早加载完整大图。
+  4. **滚轮平滑动画**：`StageController.WheelAt` 将滚轮因子累积到 `_zoomTarget`，通过 `UIClock.ScheduleFrame` 在每帧开始（与 VSync 对齐）以 60ms 时间常数做对数缩放 + 平移指数缓动，接近目标（log 差 < 0.0015 且平移 < 0.35px）后吸附停止；拖拽/重置/按钮操作取消动画。缩放读数 `ZoomChanged` 在动画期间最多每 45ms 通知一次，减少 `ZoomIndicator` 组件重建与顶栏文字重排，动画结束 `force` 更新精确值。
+- **验证**：同一 24MP 查看器逐帧滚轮基准（24 帧）：
+  - 优化前：平均总帧耗时 6.87ms，最大 37.03ms（两次 36.7–37.0ms mip 构架尖峰）；
+  - 优化后：平均 4.32ms，最大 13.71ms（仅首帧 13.7ms，其余 ≤ 11.5ms；无 >14ms 尖峰），缩放百分比随帧平滑变化；
+  - 向放大方向连续滚轮（24 帧）平均 8.99ms、最大 12.03ms，无细节切换卡顿或画面跳变（旧方案在 6MP 预览 → 24MP 细节切换时还需构建大位图 mip）。
+  - UI 测试 `Viewer_wheel_zoom_changes_zoom_indicator_without_errors` 与 `Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent` 通过（24/24），后者新增断言：细节加载完成后缩放读数仍保持 `100%`。
+- **内存权衡**：预构建显示层级约占位图内存 1/3（6MP 预览约 +8 MB）；细节提升时直接复用旧预览位图及其层级作为低层级，不再为细节位图另外构建一套降采样位图。相比 AwAUI 在缩放过程中临时生成并缓存 mip 的内存占用基本相当，同时避免了 UI 线程卡顿与内存尖峰。
+
 ---
 
 ## 0. v0.2 变更：NativeAOT、Android 与响应式（已实现）

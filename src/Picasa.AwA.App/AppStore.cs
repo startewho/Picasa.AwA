@@ -852,14 +852,14 @@ public sealed class AppStore
                 if (!scan.IsOk || scan.Header is null) throw new InvalidDataException(scan.Error ?? "无法读取图片信息");
                 var header = scan.Header;
                 // Start with a fit-oriented preview budget. Full 1:1 detail is loaded only if the user zooms in.
-                result = await _codec.DecodeFrameToBitmapAsync(item, 0, AppLimits.PreviewPixels, ct).ConfigureAwait(false);
+                result = await _codec.DecodeFrameToBitmapAsync(item, 0, AppLimits.PreviewPixels, ct, buildDisplayLevels: header.FrameKind != FrameKind.Animation).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var decoded = result;
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested)
                     {
-                        decoded.Bitmap.Dispose();
+                        decoded.DisposeAll();
                         return;
                     }
                     ActiveHeader.Value = header;
@@ -867,7 +867,7 @@ public sealed class AppStore
                     FrameNote.Value = BuildDecodeNote(decoded, upgraded: false);
                     bool canUpgrade = CanUpgrade(decoded);
                     double fraction = decoded.SourceWidth > 0 ? (double)decoded.Width / decoded.SourceWidth : 1.0;
-                    Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction);
+                    Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction, levels: decoded.Levels);
                     result = null;
                     Phase.Value = DocumentPhase.Ready;
                     CurrentFrameIndex.Value = 0;
@@ -877,11 +877,11 @@ public sealed class AppStore
             }
             catch (OperationCanceledException)
             {
-                result?.Bitmap.Dispose();
+                result?.DisposeAll();
             }
             catch (Exception ex)
             {
-                result?.Bitmap.Dispose();
+                result?.DisposeAll();
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested) return;
@@ -948,28 +948,28 @@ public sealed class AppStore
                 _upgradeInFlight = false;
                 if (docGen != _docGen || ct.IsCancellationRequested || Phase.Peek() != DocumentPhase.Ready)
                 {
-                    upgraded.Bitmap.Dispose();
+                    upgraded.DisposeAll();
                     return;
                 }
                 // Skip a redundant decode that did not add pixels or enable HDR tone mapping.
                 if (upgraded.Width * (long)upgraded.Height <= (long)Stage.ImageWidth * Stage.ImageHeight && !upgraded.ToneMapped)
                 {
-                    upgraded.Bitmap.Dispose();
+                    upgraded.DisposeAll();
                     return;
                 }
                 FrameNote.Value = BuildDecodeNote(upgraded, upgraded: true);
                 double fraction = upgraded.SourceWidth > 0 ? (double)upgraded.Width / upgraded.SourceWidth : 1.0;
-                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: false, decodedFraction: fraction);
+                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: false, decodedFraction: fraction, reusePreviousAsLevels: true);
             });
         }
         catch (OperationCanceledException)
         {
-            result?.Bitmap.Dispose();
+            result?.DisposeAll();
             _upgradeInFlight = false;
         }
         catch
         {
-            result?.Bitmap.Dispose();
+            result?.DisposeAll();
             _upgradeInFlight = false;
         }
     }
@@ -1078,25 +1078,25 @@ public sealed class AppStore
             BitmapDecodeResult? decoded = null;
             try
             {
-                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, AppLimits.PreviewPixels, ct).ConfigureAwait(false);
+                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, AppLimits.PreviewPixels, ct, buildDisplayLevels: true).ConfigureAwait(false);
                 var loaded = decoded;
                 Post(() =>
                 {
                     if (fgen != _frameGen || docGen != _docGen || ct.IsCancellationRequested)
                     {
-                        loaded.Bitmap.Dispose();
+                        loaded.DisposeAll();
                         return;
                     }
                     FrameNote.Value = BuildDecodeNote(loaded, upgraded: false);
                     double fraction = loaded.SourceWidth > 0 ? (double)loaded.Width / loaded.SourceWidth : 1.0;
-                    Stage.SetImage(loaded.Bitmap, loaded.Width, loaded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes, ownsBitmap: true, canUpgradeDetail: CanUpgrade(loaded), decodedFraction: fraction);
+                    Stage.SetImage(loaded.Bitmap, loaded.Width, loaded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes, ownsBitmap: true, canUpgradeDetail: CanUpgrade(loaded), decodedFraction: fraction, levels: loaded.Levels);
                     Phase.Value = DocumentPhase.Ready;
                 });
             }
-            catch (OperationCanceledException) { decoded?.Bitmap.Dispose(); }
+            catch (OperationCanceledException) { decoded?.DisposeAll(); }
             catch (Exception ex)
             {
-                decoded?.Bitmap.Dispose();
+                decoded?.DisposeAll();
                 Post(() =>
                 {
                     if (fgen != _frameGen || docGen != _docGen) return;
