@@ -46,6 +46,28 @@ public sealed class StageController
     private TimeSpan _lastZoomTick = TimeSpan.MinValue;
     private TimeSpan _lastZoomNotify = TimeSpan.MinValue;
 
+    // Multi-touch / inertia tracking.
+    private readonly HashSet<long> _activePointers = new();
+    private bool _multiTouch;
+    private bool _pinchActive;
+    private double _pinchLastX;
+    private double _pinchLastY;
+    private double _pinchLastScale = 1.0;
+    private readonly List<DragSample> _dragSamples = new();
+    private struct DragSample
+    {
+        public TimeSpan Time;
+        public double X;
+        public double Y;
+        public DragSample(TimeSpan time, double x, double y) { Time = time; X = x; Y = y; }
+    }
+    private bool _inertiaAnimating;
+    private IDisposable? _inertiaFrame;
+    private int _inertiaGen;
+    private TimeSpan _lastInertiaTick = TimeSpan.MinValue;
+    private double _inertiaVx;
+    private double _inertiaVy;
+
     public event Action<double, bool>? ZoomChanged;
 
     /// <summary>Raised when the current preview bitmap is upscaled beyond its native resolution and a higher tier is available.</summary>
@@ -74,8 +96,12 @@ public sealed class StageController
 
     public void Detach()
     {
-        CancelZoomAnimation();
+        CancelMotion();
         _drag.End();
+        _dragSamples.Clear();
+        _activePointers.Clear();
+        _multiTouch = false;
+        _pinchActive = false;
         RetireCurrentOwned();
         _bitmap = null;
         _imageWidth = 0;
@@ -105,6 +131,23 @@ public sealed class StageController
         _lastZoomNotify = TimeSpan.MinValue;
     }
 
+    private void CancelMotion()
+    {
+        CancelZoomAnimation();
+        CancelInertia();
+    }
+
+    private void CancelInertia()
+    {
+        _inertiaAnimating = false;
+        _inertiaGen++;
+        _inertiaFrame?.Dispose();
+        _inertiaFrame = null;
+        _lastInertiaTick = TimeSpan.MinValue;
+        _inertiaVx = 0;
+        _inertiaVy = 0;
+    }
+
     public void SetStageTheme(bool light)
     {
         if (_lightStage == light) return;
@@ -131,7 +174,10 @@ public sealed class StageController
 
     public void SetEmpty(Bitmap? placeholder = null)
     {
-        CancelZoomAnimation();
+        CancelMotion();
+        _activePointers.Clear();
+        _multiTouch = false;
+        _pinchActive = false;
         RetireCurrentOwned();
         _bitmap = placeholder;
         _imageWidth = placeholder?.Width ?? 0;
@@ -228,13 +274,13 @@ public sealed class StageController
 
         if (!preserveView)
         {
-            CancelZoomAnimation();
+            CancelMotion();
             _fitMode = true;
             _needsFit = true;
         }
         else if (!reusePreviousAsLevels)
         {
-            CancelZoomAnimation();
+            CancelMotion();
         }
         if (preserveView && oldWidth > 0 && bitmap.Width > 0)
         {
@@ -285,7 +331,7 @@ public sealed class StageController
     public void Fit()
     {
         if (!HasImage) return;
-        CancelZoomAnimation();
+        CancelMotion();
         _fitMode = true;
         _needsFit = true;
         if (_hasViewport)
@@ -301,7 +347,7 @@ public sealed class StageController
     public void ActualSize()
     {
         if (!HasImage) return;
-        CancelZoomAnimation();
+        CancelMotion();
         EnsureViewport();
         var target = ViewportMath.ScaleAt100Percent(_dpr) / Math.Max(1e-6, _decodedFraction);
         _transform = ViewportMath.CenterAtScale(_transform, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, target);
@@ -316,7 +362,7 @@ public sealed class StageController
     public void ZoomBy(double factor)
     {
         if (!HasImage) return;
-        CancelZoomAnimation();
+        CancelMotion();
         EnsureViewport();
         _transform = ViewportMath.ZoomAt(_transform, _viewportWidth / 2.0, _viewportHeight / 2.0, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
         _fitMode = false;
@@ -329,7 +375,7 @@ public sealed class StageController
     public void ToggleFitActual(double anchorX, double anchorY)
     {
         if (!HasImage) return;
-        CancelZoomAnimation();
+        CancelMotion();
         EnsureViewport();
         var nearFit = _fitMode || Math.Abs(_transform.Scale - _fitScale) <= _fitScale * 0.015;
         if (nearFit)
@@ -358,6 +404,7 @@ public sealed class StageController
     {
         if (!HasImage) return false;
         EnsureViewport();
+        CancelInertia();
         var factor = ViewportMath.WheelFactor(deltaY);
         if (Math.Abs(factor - 1.0) < 1e-9) return true;
         if (!_zoomAnimating)
@@ -439,9 +486,19 @@ public sealed class StageController
     {
         if (!HasImage) return;
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
-        CancelZoomAnimation();
+        _activePointers.Add(e.PointerId);
+        CancelMotion();
+        if (_activePointers.Count > 1 || _multiTouch)
+        {
+            _multiTouch = true;
+            _drag.End();
+            _dragSamples.Clear();
+            return;
+        }
         EnsureViewport();
         _drag.Begin(captureTarget, e, (_transform, e.Position.X, e.Position.Y));
+        _dragSamples.Clear();
+        AddDragSample(e.Timestamp, e.Position.X, e.Position.Y);
     }
 
     public bool PointerMove(PointerEvent e)
@@ -452,21 +509,180 @@ public sealed class StageController
         var dy = e.Position.Y - start.StartY;
         var next = start.Start with { Tx = start.Start.Tx + dx, Ty = start.Start.Ty + dy };
         _transform = ViewportMath.Constrain(next, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
+        bool wasFit = _fitMode;
         _fitMode = false;
         _needsFit = false;
+        AddDragSample(e.Timestamp, e.Position.X, e.Position.Y);
         Invalidate();
+        if (wasFit) NotifyZoom();
         return true;
     }
 
     public bool PointerUp(PointerEvent e)
     {
+        _activePointers.Remove(e.PointerId);
+        if (_activePointers.Count == 0 && !_pinchActive) _multiTouch = false;
         if (!_drag.IsActiveFor(e)) return false;
+        var (vx, vy) = ComputeDragVelocity(e.Timestamp);
         _drag.EndIfMatches(e);
+        if (!_multiTouch) StartInertia(vx, vy);
         NotifyZoom();
         return true;
     }
 
-    public void CancelDrag() => _drag.End();
+    public void PointerCancel(PointerEvent e)
+    {
+        _activePointers.Remove(e.PointerId);
+        if (_activePointers.Count == 0 && !_pinchActive) _multiTouch = false;
+        if (_drag.IsActiveFor(e)) _drag.End();
+        _dragSamples.Clear();
+    }
+
+    public void CancelDrag()
+    {
+        _drag.End();
+        _dragSamples.Clear();
+        _activePointers.Clear();
+        _multiTouch = false;
+        _pinchActive = false;
+    }
+
+    /// <summary>
+    /// Two-finger pinch zoom (and two-finger pan from focus movement) around a stage-local anchor.
+    /// <paramref name="scale"/> is the cumulative gesture scale relative to the start of the gesture
+    /// (1.0 at start); AwAUI's DeltaScale is an additive difference of cumulative scale, so ratios are
+    /// derived from the cumulative value to keep multi-step pinch zoom exact.
+    /// </summary>
+    public void Pinch(double focusX, double focusY, double scale, GesturePhase phase)
+    {
+        if (!HasImage) return;
+        EnsureViewport();
+        if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0.001) scale = _pinchLastScale;
+        if (phase == GesturePhase.Started)
+        {
+            CancelMotion();
+            _drag.End();
+            _dragSamples.Clear();
+            _multiTouch = true;
+            _pinchActive = true;
+            _pinchLastX = focusX;
+            _pinchLastY = focusY;
+            _pinchLastScale = 1.0;
+            ApplyPinchScale(focusX, focusY, scale);
+            _pinchLastScale = scale;
+            _fitMode = false;
+            _needsFit = false;
+            Invalidate();
+            NotifyZoom();
+        }
+        else if (phase == GesturePhase.Changed)
+        {
+            double dx = focusX - _pinchLastX;
+            double dy = focusY - _pinchLastY;
+            _pinchLastX = focusX;
+            _pinchLastY = focusY;
+            if (Math.Abs(dx) > 0.001 || Math.Abs(dy) > 0.001)
+                _transform = _transform with { Tx = _transform.Tx + dx, Ty = _transform.Ty + dy };
+            ApplyPinchScale(focusX, focusY, scale);
+            _pinchLastScale = scale;
+            _transform = ViewportMath.Constrain(_transform, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
+            _fitMode = false;
+            _needsFit = false;
+            Invalidate();
+            NotifyZoom();
+        }
+        else
+        {
+            _pinchActive = false;
+            _pinchLastScale = 1.0;
+            if (_activePointers.Count == 0) _multiTouch = false;
+            NotifyZoom(force: true);
+        }
+    }
+
+    private void ApplyPinchScale(double x, double y, double scale)
+    {
+        if (_pinchLastScale <= 0.0001) return;
+        double factor = scale / _pinchLastScale;
+        if (factor <= 0.05 || Math.Abs(factor - 1.0) < 1e-9) return;
+        _transform = ViewportMath.ZoomAt(_transform, x, y, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
+    }
+
+    private void AddDragSample(TimeSpan time, double x, double y)
+    {
+        if (time == TimeSpan.Zero) time = _root?.Clock?.Now ?? TimeSpan.Zero;
+        _dragSamples.Add(new DragSample(time, x, y));
+        var cutoff = time - TimeSpan.FromMilliseconds(120);
+        int remove = 0;
+        while (remove < _dragSamples.Count - 2 && _dragSamples[remove].Time < cutoff) remove++;
+        if (remove > 0) _dragSamples.RemoveRange(0, remove);
+        while (_dragSamples.Count > 24) _dragSamples.RemoveAt(0);
+    }
+
+    private (double Vx, double Vy) ComputeDragVelocity(TimeSpan upTime)
+    {
+        if (_dragSamples.Count < 2) return (0, 0);
+        var last = _dragSamples[^1];
+        var first = _dragSamples[0];
+        if (upTime == TimeSpan.Zero) upTime = last.Time;
+        if (upTime - last.Time > TimeSpan.FromMilliseconds(90)) return (0, 0);
+        double dt = (last.Time - first.Time).TotalSeconds;
+        if (dt < 0.008) return (0, 0);
+        return ((last.X - first.X) / dt, (last.Y - first.Y) / dt);
+    }
+
+    private void StartInertia(double vx, double vy)
+    {
+        if (!_hasViewport) return;
+        double speed = Math.Sqrt(vx * vx + vy * vy);
+        if (double.IsNaN(speed) || double.IsInfinity(speed) || speed < 140) return;
+        if (speed > 6000)
+        {
+            vx *= 6000 / speed;
+            vy *= 6000 / speed;
+        }
+        CancelInertia();
+        if (_root?.Clock is not { } clock) return;
+        _inertiaVx = vx;
+        _inertiaVy = vy;
+        _inertiaAnimating = true;
+        _lastInertiaTick = TimeSpan.MinValue;
+        int gen = ++_inertiaGen;
+        _inertiaFrame = clock.ScheduleFrame(() => OnInertiaFrame(gen));
+    }
+
+    private void OnInertiaFrame(int gen)
+    {
+        _inertiaFrame = null;
+        if (gen != _inertiaGen || !_inertiaAnimating) return;
+        if (_root?.Clock is not { } clock)
+        {
+            _inertiaAnimating = false;
+            return;
+        }
+        var now = clock.Now;
+        double dt = _lastInertiaTick == TimeSpan.MinValue ? 1.0 / 60.0 : Math.Clamp((now - _lastInertiaTick).TotalSeconds, 0.001, 0.05);
+        _lastInertiaTick = now;
+        double nextTx = _transform.Tx + _inertiaVx * dt;
+        double nextTy = _transform.Ty + _inertiaVy * dt;
+        var constrained = ViewportMath.Constrain(_transform with { Tx = nextTx, Ty = nextTy }, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
+        if (Math.Abs(constrained.Tx - nextTx) > 0.01) _inertiaVx = 0;
+        else _inertiaVx *= Math.Exp(-dt / 0.28);
+        if (Math.Abs(constrained.Ty - nextTy) > 0.01) _inertiaVy = 0;
+        else _inertiaVy *= Math.Exp(-dt / 0.28);
+        _transform = constrained;
+        _fitMode = false;
+        _needsFit = false;
+        Invalidate();
+        double speed = Math.Sqrt(_inertiaVx * _inertiaVx + _inertiaVy * _inertiaVy);
+        if (speed < 24)
+        {
+            _inertiaAnimating = false;
+            return;
+        }
+        int nextGen = _inertiaGen;
+        _inertiaFrame = clock.ScheduleFrame(() => OnInertiaFrame(nextGen));
+    }
 
     public void OnPaint(DrawingSurfacePaintContext ctx)
     {

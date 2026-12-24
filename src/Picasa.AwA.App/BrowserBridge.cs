@@ -25,5 +25,8 @@ public static class BrowserFileBridge
 {
     public static Func<Task<BrowserFolderPick?>>? PickFolderAsync { get; set; }
 
+    /// <summary>Returns files recursively collected from a dropped directory, or null when no directory drop is pending.</summary>
+    public static Func<Task<BrowserFolderPick?>>? TakeDroppedAsync { get; set; }
+
     public static bool SupportsFolderPick => PickFolderAsync is not null;
 }

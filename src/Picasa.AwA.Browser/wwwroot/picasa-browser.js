@@ -6,6 +6,80 @@ const RECORD = '\n';
 const files = new Map();
 let counter = 0;
 let cancelActivePicker = null;
+let pendingDrop = null;
+
+// Directory drops need recursive traversal through webkitGetAsEntry; regular file drops stay handled by AwAUI.
+function encodeFileRecord(file, relativePath) {
+    const id = ++counter;
+    files.set(id, file);
+    const name = file.name || 'image';
+    const relative = relativePath || name;
+    const size = typeof file.size === 'number' && file.size > 0 ? file.size : 0;
+    const modified = typeof file.lastModified === 'number' ? file.lastModified : 0;
+    return [
+        id,
+        encodeURIComponent(name),
+        encodeURIComponent(relative),
+        size,
+        Math.round(modified),
+        encodeURIComponent(file.type || ''),
+    ].join(FIELD);
+}
+
+async function walkEntry(entry, prefix, records) {
+    if (!entry) return;
+    if (entry.isFile) {
+        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        if (!file) return;
+        const relative = prefix ? prefix + '/' + (file.name || entry.name || 'image') : (file.name || entry.name || 'image');
+        records.push(encodeFileRecord(file, relative));
+        return;
+    }
+    if (!entry.isDirectory) return;
+    const dirPrefix = prefix ? prefix + '/' + entry.name : entry.name;
+    const reader = entry.createReader();
+    while (true) {
+        const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+        if (!batch || batch.length === 0) break;
+        for (const child of batch) await walkEntry(child, dirPrefix, records);
+    }
+}
+
+async function collectDroppedEntries(roots) {
+    const records = [];
+    for (const root of roots) await walkEntry(root, '', records);
+    return records.length > 0 ? records.join(RECORD) : '\u0001';
+}
+
+if (typeof globalThis.addEventListener === 'function') {
+    // Capture phase on window runs before AwAUI's canvas drop listener; only take over when a directory is present.
+    globalThis.addEventListener('drop', (event) => {
+        try {
+            const dt = event.dataTransfer;
+            const items = dt && dt.items ? Array.from(dt.items) : [];
+            const roots = [];
+            let hasDirectory = false;
+            for (const item of items) {
+                if (!item || item.kind !== 'file' || typeof item.webkitGetAsEntry !== 'function') continue;
+                const entry = item.webkitGetAsEntry();
+                if (!entry) continue;
+                if (entry.isDirectory) hasDirectory = true;
+                roots.push(entry);
+            }
+            if (!hasDirectory || roots.length === 0) return;
+            event.preventDefault();
+            pendingDrop = collectDroppedEntries(roots);
+        } catch { /* fall back to AwAUI's normal file drop handling */ }
+    }, true);
+}
+
+export async function takeDroppedFiles() {
+    const pending = pendingDrop;
+    pendingDrop = null;
+    if (!pending) return '';
+    try { return await pending; }
+    catch { return '\u0001'; }
+}
 
 // Opens the folder picker and returns metadata records (one per file, including subfolders).
 // An empty string means the user cancelled or selected no files.
@@ -63,20 +137,8 @@ export async function pickFolder() {
         const records = [];
         for (const file of selected) {
             if (!file) continue;
-            const id = ++counter;
-            files.set(id, file);
             const name = file.name || 'image';
-            const relative = file.webkitRelativePath || name;
-            const size = typeof file.size === 'number' && file.size > 0 ? file.size : 0;
-            const modified = typeof file.lastModified === 'number' ? file.lastModified : 0;
-            records.push([
-                id,
-                encodeURIComponent(name),
-                encodeURIComponent(relative),
-                size,
-                Math.round(modified),
-                encodeURIComponent(file.type || ''),
-            ].join(FIELD));
+            records.push(encodeFileRecord(file, file.webkitRelativePath || name));
         }
         return records.join(RECORD);
     } catch (error) {

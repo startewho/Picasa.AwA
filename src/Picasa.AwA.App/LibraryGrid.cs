@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -92,6 +93,7 @@ internal sealed class LibraryGrid : Component
                 Ref = _scrollRef,
                 ScrollController = _scroll,
                 Class = "grid-scroll",
+                OnPointerDown = OnGridPointerDown,
                 Children = [new Div { Class = "grid-content" }],
             };
         }
@@ -103,6 +105,7 @@ internal sealed class LibraryGrid : Component
                 Ref = _scrollRef,
                 ScrollController = _scroll,
                 Class = "grid-scroll",
+                OnPointerDown = OnGridPointerDown,
                 Children =
                 [
                     new Div
@@ -203,6 +206,7 @@ internal sealed class LibraryGrid : Component
             Ref = _scrollRef,
             ScrollController = _scroll,
             Class = "grid-scroll",
+            OnPointerDown = OnGridPointerDown,
             Children =
             [
                 new Div
@@ -213,6 +217,15 @@ internal sealed class LibraryGrid : Component
                 },
             ],
         };
+    }
+
+    private void OnGridPointerDown(PointerEvent e)
+    {
+        if ((e.Button & PointerButtons.Right) == 0) return;
+        if (_store is null) return;
+        _store.OpenContextMenu(ContextMenuKind.LibraryBackground, null, e.Position.X, e.Position.Y);
+        e.PreventDefault();
+        e.StopPropagation();
     }
 
     private static List<MediaEntry> Filter(IReadOnlyList<MediaEntry> entries, string query)

@@ -25,18 +25,40 @@ internal static partial class BrowserFolderPicker
     [JSImport("pickFolder", "picasa-browser")]
     private static partial Task<string> PickFolderJs();
 
+    [JSImport("takeDroppedFiles", "picasa-browser")]
+    private static partial Task<string> TakeDroppedFilesJs();
+
     [JSImport("readFile", "picasa-browser")]
     private static partial Task<bool> ReadFileJs(int id, int address, double length);
 
     private static Task EnsureImportedAsync() =>
         _importTask ??= JSHost.ImportAsync("picasa-browser", "../picasa-browser.js");
 
+    /// <summary>Loads the JS module early so the window drop capture listener can catch dropped directories.</summary>
+    public static async Task PreloadAsync()
+    {
+        try { await EnsureImportedAsync().ConfigureAwait(true); }
+        catch { /* folder picking still retries lazily */ }
+    }
+
     public static async Task<BrowserFolderPick?> PickAsync()
     {
         await EnsureImportedAsync().ConfigureAwait(true);
         var payload = await PickFolderJs().ConfigureAwait(true);
-        if (string.IsNullOrEmpty(payload)) return null;
+        return string.IsNullOrEmpty(payload) ? null : ParsePayload(payload, "已选择文件夹");
+    }
 
+    public static async Task<BrowserFolderPick?> TakeDroppedAsync()
+    {
+        await EnsureImportedAsync().ConfigureAwait(true);
+        var payload = await TakeDroppedFilesJs().ConfigureAwait(true);
+        if (string.IsNullOrEmpty(payload)) return null;
+        if (payload == "\u0001") return new BrowserFolderPick("拖放的文件", Array.Empty<BrowserPickedFile>());
+        return ParsePayload(payload, "拖放的文件");
+    }
+
+    private static BrowserFolderPick ParsePayload(string payload, string fallbackFolderName)
+    {
         var files = new List<BrowserPickedFile>();
         string? folderName = null;
         foreach (var record in payload.Split(RecordSeparator, StringSplitOptions.RemoveEmptyEntries))
@@ -53,13 +75,13 @@ internal static partial class BrowserFolderPicker
             if (folderName is null)
             {
                 int slash = relativePath.IndexOf('/');
-                folderName = slash > 0 ? relativePath[..slash] : "已选择文件夹";
+                folderName = slash > 0 ? relativePath[..slash] : fallbackFolderName;
             }
             var modifiedUtc = modifiedMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(modifiedMs).UtcDateTime : DateTime.UtcNow;
             files.Add(new BrowserPickedFile(name, relativePath, Math.Max(0, size), modifiedUtc, ct => OpenReadAsync(handle, size, ct)));
         }
 
-        return new BrowserFolderPick(folderName ?? "已选择文件夹", files);
+        return new BrowserFolderPick(folderName ?? fallbackFolderName, files);
     }
 
     private static async Task<Stream> OpenReadAsync(int handle, long size, CancellationToken ct)

@@ -51,7 +51,12 @@
 - 缩略图：内存 LRU（桌面 220 / 移动 80）+ 磁盘缓存（`Platform.Paths.Cache/thumbs`）；网格 384px / 胶片带 192px；优先嵌入预览，其次按 2 的幂缩放直接解码到 Bitmap，解码并发受控（桌面 2 / 移动 1）。
 
 ### 查看器
-- 深色/浅色自绘 `DrawingSurface` 舞台：滚轮锚点缩放、拖拽平移、双击或缩放读数 chip 点击切换适应/100%、Fit/1:1/± 按钮。
+- 深色/浅色自绘 `DrawingSurface` 舞台：滚轮锚点缩放、拖拽平移、**双指捏合缩放（两指同时平移）**、**松手惯性平移**、双击或缩放读数 chip 点击切换适应/100%、Fit/1:1/± 按钮。
+- **右键菜单**：图库缩略图、底部预览带、查看器舞台/背景与空状态均支持右键菜单（`Esc` 或点击空白关闭），菜单随指针定位并自动钳制在窗口内；动作包括查看、幻灯片播放、复制图片、复制文件/路径、收藏、移到回收站/从列表移除与打开文件夹等。
+- **剪贴板**：`复制图片` 将解码后的 RGBA 位图经 `Platform.Clipboard.SetImageAsync` 写入系统剪贴板（键盘 `Ctrl+C`）；桌面端 `复制文件` 写入文件列表，平台不支持文件格式时回退复制路径。
+- **删除 / 回收站**：桌面端 `Delete` 或菜单将真实文件移入系统回收站——Windows 调用 `SHFileOperationW(FOF_ALLOWUNDO)`，macOS 移入 `~/.Trash`，Linux 按 freedesktop Trash 规范写入 `Trash/files` 与 `.trashinfo`；Android/iOS/浏览器没有可回收集的文件时仅从当前列表移除并提示，绝不删除源文件。删除当前图片后自动切到下一张/上一张或返回图库，并从收藏/最近查看中清理记录。
+- **幻灯片播放**：查看器顶栏、图库选择条、右键菜单或 `F5` 开始；播放时隐藏常规工具栏/胶片带/信息栏，底部悬浮控制条提供上一张、暂停/继续、下一张、2/3/5/10 秒间隔切换与退出；`Esc` 退出、`Space` 暂停；到末尾自动循环，图片加载期间自动等待。
+- **拖放打开**：向窗口拖入图片文件或文件夹时显示全屏虚线投放提示；单张图片直接进入查看器、多张图片与文件夹进入图库。桌面端支持文件列表/`file://` URI/路径文本；浏览器端除普通文件拖放外，通过 `wwwroot/picasa-browser.js` 的 window capture `drop` 监听与 `webkitGetAsEntry` 递归读取拖入目录并复用 `BrowserFolderPicker` 句柄管线（`BrowserFileBridge.TakeDroppedAsync`）。
 - **流畅滚轮缩放**：解码时后台预构建 2× 盒式降采样的显示位图金字塔，缩放时按屏幕设备尺寸选择最接近的层级并以 level-0 双线性绘制，避免 AwAUI 在 UI 线程跨 mip 层级时扫描整张位图造成的卡顿；滚轮输入累积到目标变换并随帧以 60 ms 指数缓动平滑过渡（高刷新率滚轮/触控板自动合并）。
 - **自适应清晰度**：打开大图时先加载预览分辨率并提示“放大时自动提升清晰度”；放大到超过当前位图物理分辨率 1.15 倍时，后台自动提升到完整级别（受 24 MP / 8 MP 预算约束），并复用预览位图金字塔作为低层级、按解码比例补偿变换，保持当前缩放、百分比读数与屏幕画面大小不跳动。缩放百分比按原图源像素计算（预览与完整位图一致）。
 - 底部预览带：完全自绘 + 虚拟化，滚轮横向滚动、拖拽滚动（>5px 视为拖动，不误选）、点击切换当前图片；当前项自动居中；状态点区分动图 / 多页 / HDR / 损坏；颜色随主题切换。
@@ -60,13 +65,14 @@
 - 动画：GIF、APNG、动画 WebP 自动播放，`Space` 或按钮暂停/继续；每帧直接解码为独立 Bitmap，旧帧在 80ms 后安全释放，预算桌面 4 MP / 移动 1.5 MP。
 - 多页/多尺寸：TIFF / JBIG2 分页、ICO / CUR 多尺寸；舞台底部分页器可切页，页也会按需提升清晰度。
 - 错误处理：损坏或超限时显示错误卡片与“重试 / 下一张”，不崩溃。
-- 桌面快捷键：`←/→` 上一张/下一张，`Home/End` 首尾，`Esc` 返回，`0` 适应，`1` 实际像素，`+/-` 缩放，`Space` 播放/暂停动画，`F` 胶片带，`I` 信息面板，`Ctrl+O` 打开文件夹。
-- 手机：点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
+- 桌面快捷键：`←/→` 上一张/下一张，`Home/End` 首尾，`Esc` 关闭菜单/退出幻灯片/返回，`0` 适应，`1` 实际像素，`+/-` 缩放，`Space` 播放/暂停动画或幻灯片，`F` 胶片带，`I` 信息面板，`F5` 开始/退出幻灯片，`Ctrl+C` 复制图片，`Delete` 移到回收站/从列表移除，`Ctrl+O` 打开文件夹。
+- 手机/触控：双指捏合缩放，单指拖拽与松手惯性平移；桌面右键菜单提供复制、收藏、删除与幻灯片入口，手机可从查看器顶栏/图库选择条启动幻灯片；点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
 
 ### 浏览器版本（WASM）
 - 通过 `AwAUI.Browser.App` 的 `BrowserAppBuilder` 启动，支持两种本地打开方式：
   - **打开文件夹**：`BrowserFolderPicker` 通过 `<input type="file" webkitdirectory multiple>` 做“文件夹上传”选择目录，递归取得子文件夹内全部文件（`webkitRelativePath`），在共享 `AppStore` 中按 `FormatCatalog` 过滤图片并映射为 `LibrarySource.Folder` 图库（文件夹名为标题，信息面板“位置”显示 `album/sub/xxx` 相对路径）。`<input webkitdirectory>` 在浏览器中只读取本地文件引用，不发起网络上传。
   - **选择图片文件**：使用浏览器 `Platform.Files`（`<input type=file>`）多选本地图片。
+  - **拖放打开**：拖入普通图片文件由 AwAUI 浏览器拖放目标转为 `BrowserStorageFile`；拖入文件夹由 `picasa-browser.js` 捕获 `drop` 并用 `webkitGetAsEntry()` 递归读取全部文件，经 `takeDroppedFiles` 交回 `AppStore` 按文件夹加载。浏览器内的右键菜单、`Ctrl+C` 复制图片（`navigator.clipboard.write`）、幻灯片播放与触控板/触屏捏合缩放同样可用；浏览器没有本地路径，因此不显示“移到回收站/复制文件”。
   - 两种方式都没有真实本地路径，选中文件在 JS 侧保留 `File` 句柄，解码时经 `OpenReadAsync` 按需读入 WASM 内存并交给共享 `ImageCodecService`，格式支持与桌面一致。
 - 已在 Edge headless 实测：
   - 14 个单文件样本（JPEG、PNG、WebP、TIFF 单页与 3 页、QOI、BMP、Netpbm PGM、GIF 动图、HEIC、24 MP JPEG、损坏 JPEG 错误卡片）；
@@ -84,6 +90,7 @@
 - 程序图标：`AppIcon` 程序化绘制蓝紫圆角照片图标（最大 1024px）；`tools/Picasa.AwA.Preview --gen-icons <dir>` 生成 16–1024 多尺寸 PNG 与 `app.ico`。Windows 桌面通过 `ApplicationIcon` 嵌入（条件限定 Windows），Android 使用 `mipmap-xxxhdpi` 启动图标，iOS 使用 `Assets.xcassets/AppIcon.appiconset`，macOS 由发布脚本从 `assets/app-icon-1024.png` 生成 `.icns`。
 - 跨平台窗口细节：Linux 启用 `UseClientSideWindowDecorations()`，让自定义顶栏作为 CSD；macOS `ExtendClientArea` 保留原生红绿灯，`TitleBarInset` 监听 `Window.TitleBarInsets` 为品牌区域留出左侧安全间距；窗口三键在 Windows/Linux 渲染，macOS 使用系统原生按钮。
 - 界面细节：侧栏底部“打开文件夹 / 选择图片文件”左对齐；打开文件入口统一使用 `FileImage` 图标；查看器底部预览带开关使用 `Rows2`（上下结构）图标。
+- 平台文件操作降级：回收站仅对桌面真实路径生效（`RecycleBin`，使用手动 `Marshal` 缓冲区调用 Win32 `SHFileOperationW`，NativeAOT 安全）；SAF/content URI 与浏览器文件只移除列表记录；复制图片在平台不支持 `ClipboardFormats.Image` 时回退复制路径文本并 Toast 提示。
 
 ## 工程结构
 
@@ -96,7 +103,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Android     AwAUI.Android.App 入口（net11.0-android），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Browser     AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 启动壳/字体，GitHub Pages 静态站点
 ├─ src/Picasa.AwA.iOS         AwAUI.iOS.App 入口（net10.0-ios26.0）+ Info.plist + AppIcon 资源目录
-├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（24 个测试）
+├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（33 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
 ├─ tools/ci/                  Linux/macOS/iOS 发布打包脚本（供 Release 与 CI 共用）
 ├─ tools/browser-smoke.mjs    Browser WASM 文件夹上传与图库冒烟测试（CI 使用）
@@ -190,7 +197,7 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 - **自动触发**：推送形如 `v0.3.1` 的标签（`git tag v0.3.1 && git push origin v0.3.1`）时，自动测试并发布。
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
 - **构建 Job**：
-  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 24 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
+  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 33 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.sh` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
   3. `Desktop NativeAOT (macOS osx-arm64 / osx-x64)`（`macos-15` / `macos-15-intel`）：发布 NativeAOT，由 `tools/ci/package-macos.sh` 生成 `.icns`、`Info.plist`、ad-hoc 签名并打包 `Picasa.AwA-<version>-osx-<rid>-nativeaot.zip`。
   4. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。

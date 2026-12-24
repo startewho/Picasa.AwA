@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -16,6 +17,10 @@ internal sealed class ViewerStage : Component
     private readonly Action<PointerEvent> _pointerCancel;
     private readonly Action<PointerEvent> _doubleClick;
     private readonly Action<WheelEvent> _wheel;
+    private readonly Action<PinchEvent> _pinch;
+    private readonly Action<SmartMagnifyEvent> _smartMagnify;
+    private readonly Action<PointerEvent> _stagePointerDown;
+    private readonly PinchGestureRecognizer _pinchRecognizer = new();
     private AppStore? _store;
     private DrawingSurfaceElement? _surface;
 
@@ -28,18 +33,26 @@ internal sealed class ViewerStage : Component
         _pointerCancel = OnPointerCancel;
         _doubleClick = OnDoubleClick;
         _wheel = OnWheel;
+        _pinch = OnPinch;
+        _smartMagnify = OnSmartMagnify;
+        _stagePointerDown = OnStagePointerDown;
     }
 
     protected override void OnMount()
     {
         base.OnMount();
         _surface = _surfaceRef.Current as DrawingSurfaceElement;
-        if (_surface is not null) _store?.Stage.Attach(_surface, Root);
+        if (_surface is not null)
+        {
+            _surface.AddGestureRecognizer(_pinchRecognizer);
+            _store?.Stage.Attach(_surface, Root);
+        }
         _surface?.Focus();
     }
 
     protected override void OnUnmount()
     {
+        if (_surface is not null) _surface.RemoveGestureRecognizer(_pinchRecognizer);
         _store?.Stage.Detach();
         _surface = null;
         base.OnUnmount();
@@ -51,6 +64,7 @@ internal sealed class ViewerStage : Component
         return new Div
         {
             Class = "stage",
+            OnPointerDown = _stagePointerDown,
             Children =
             [
                 new DrawingSurface
@@ -66,10 +80,21 @@ internal sealed class ViewerStage : Component
                     OnPointerCancel = _pointerCancel,
                     OnDoubleClick = _doubleClick,
                     OnWheel = _wheel,
+                    OnPinch = _pinch,
+                    OnSmartMagnify = _smartMagnify,
                 },
                 new StageOverlay(),
             ],
         };
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        if ((e.Button & PointerButtons.Right) == 0 || _store is null) return;
+        var item = _store.ActiveItem();
+        _store.OpenContextMenu(item is not null ? ContextMenuKind.Item : ContextMenuKind.ViewerBackground, item, e.Position.X, e.Position.Y);
+        e.PreventDefault();
+        e.StopPropagation();
     }
 
     private void OnPaint(DrawingSurfacePaintContext ctx) => _store?.Stage.OnPaint(ctx);
@@ -93,7 +118,7 @@ internal sealed class ViewerStage : Component
 
     private void OnPointerCancel(PointerEvent e)
     {
-        _store?.Stage.CancelDrag();
+        _store?.Stage.PointerCancel(e);
     }
 
     private void OnDoubleClick(PointerEvent e)
@@ -113,6 +138,22 @@ internal sealed class ViewerStage : Component
         var x = e.Position.X - rect.Left;
         var y = e.Position.Y - rect.Top;
         if (_store.Stage.WheelAt(x, y, e.DeltaY)) e.PreventDefault();
+    }
+
+    private void OnPinch(PinchEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        var rect = _surface.GetBoundingClientRect();
+        _store.Stage.Pinch(e.Focus.X - rect.Left, e.Focus.Y - rect.Top, e.Scale, e.Phase);
+        e.PreventDefault();
+    }
+
+    private void OnSmartMagnify(SmartMagnifyEvent e)
+    {
+        if (_store is null || _surface is null) return;
+        var rect = _surface.GetBoundingClientRect();
+        _store.Stage.ToggleFitActual(e.Focus.X - rect.Left, e.Focus.Y - rect.Top);
+        e.PreventDefault();
     }
 }
 

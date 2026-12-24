@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Picasa.AwA.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Picasa.AwA.Core\Picasa.AwA.Core.csproj" />
     <ProjectReference Include="..\Picasa.AwA.Imaging\Picasa.AwA.Imaging.csproj" />
     <PackageReference Include="AwAUI" Version="$(AwAuiVersion)" />

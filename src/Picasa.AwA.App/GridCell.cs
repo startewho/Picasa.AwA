@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AwA.Arc;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -148,6 +149,13 @@ internal sealed class GridCell : Component
             {
                 if (e.ClickCount >= 2) OnOpen?.Invoke(entry);
                 else OnSelect?.Invoke(entry);
+            },
+            OnPointerDown = e =>
+            {
+                if ((e.Button & PointerButtons.Right) == 0) return;
+                _store?.OpenContextMenu(ContextMenuKind.Item, entry.Item, e.Position.X, e.Position.Y);
+                e.PreventDefault();
+                e.StopPropagation();
             },
             Children =
             [

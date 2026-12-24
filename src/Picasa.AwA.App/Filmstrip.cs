@@ -275,6 +275,16 @@ internal sealed class Filmstrip : Component
     private void OnPointerDown(PointerEvent e)
     {
         if (_store is null || _surface is null) return;
+        if ((e.Button & PointerButtons.Right) != 0)
+        {
+            var bounds = _surface.GetBoundingClientRect();
+            int hit = HitTest(e.Position.X - bounds.Left);
+            var item = hit >= 0 && hit < _entries.Count ? _entries[hit].Item : null;
+            _store.OpenContextMenu(item is not null ? ContextMenuKind.Item : ContextMenuKind.ViewerBackground, item, e.Position.X, e.Position.Y);
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
         _surface.Focus();
         var rect = _surface.GetBoundingClientRect();

@@ -837,3 +837,15 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 2. **首个交付平台？** 推荐：共享代码跨平台，先以 Windows 桌面验收；macOS/Linux 走同一 Desktop 入口，后续验证。
 3. **图库范围？** 推荐：v1 只做“文件夹 + 最近 + 收藏”，不配置数据库和递归媒体库；如果希望真正 Picasa 式全盘图库，需要另立索引/缩略图持久化里程碑。
 4. **是否允许可选原生存码扩展？** 推荐：核心只依赖纯托管 SimdCodecs；把 WIC/Magick 放在独立可选 Provider 中，不污染核心包和 NativeAOT 路径。
+
+---
+
+## 13. v0.7 图片操作与播放增强实现记录
+
+- **右键菜单（`ContextMenuOverlay`）**：`AppStore.ContextMenu` 保存 `ContextMenuRequest(Kind, Item, X, Y, Token)`；图库缩略图（`GridCell`）、卡片/空状态背景（`LibraryGrid`/`EmptyLibraryState`）、查看器舞台与导航覆盖层（`ViewerStage` 根 `.stage`）、胶片带（`Filmstrip` 命中项或背景）均在右键 `pointerdown` 打开。浮层由固定定位菜单 + 全屏透明 backdrop 组成，按 `HostWindow.ClientSize` 钳制位置；菜单项为 `Role.MenuItem` 支持点击与 `Enter`/`Space`，关闭时把焦点还给 `.picasa-app` 根节点保证后续快捷键可用；`Esc`/空白点击关闭。动作复用 `AppStore`：查看、幻灯片播放/退出、复制图片、复制文件/路径、收藏、移到回收站/从列表移除、打开文件夹/选择图片、上一张/下一张。
+- **剪贴板**：`AppStore.CopyImageAsync` 在查看器当前图已就绪时同步复制舞台位图快照（保证浏览器用户手势有效并避免延迟释放竞态），否则后台 `DecodeFrameToBitmapAsync` 解码首帧后 `Post` 回 UI 线程调用 `Platform.Clipboard.SetImageAsync`；所有 `Clipboard` 调用都保证在 UI 线程执行，完成/清理/Toast 也经 `Post` 回到 UI。不支持 `ClipboardFormats.Image` 时回退 `SetTextAsync(FilePath)`。`CopyFileAsync` 优先 `SetFilesAsync`（`TryGetFileFromPathAsync` 失败或平台不支持 Files 时回退路径文本）。
+- **删除 / 回收站（`RecycleBin`）**：仅对桌面真实路径执行文件系统移动：Windows `SHFileOperationW`（`FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI`，手动分配双 NUL UTF-16 缓冲区避免 NativeAOT 字符串编组依赖）；macOS `~/.Trash` 唯一命名移动；Linux XDG Trash 规范（`$XDG_DATA_HOME/Trash/files` + `info/<name>.trashinfo`，跨卷复制后删除并清理失败残留）。无路径/移动平台（Android/iOS/浏览器）只从 `Entries` 移除并清理会话收藏/最近记录，不删除源文件；查看器删除当前项自动重载下一张/前一张，删空则返回图库。
+- **幻灯片（`SlideshowOverlay` + `TickSlideshow`）**：`AppStore.IsSlideshowActive/IsSlideshowPaused/SlideshowIntervalSeconds`；`PicasaShell` 的 8ms 时钟泵在 UI 线程调用 `TickSlideshow(clock.Now)`，图片 `Loading` 时暂停计时、就绪后按间隔循环推进；支持 2/3/5/10 秒循环切换、暂停/继续、上一张/下一张（手动切换重置计时）。播放时 `ViewerTopBar`/`ViewerStatusBar`/`InfoPanel`/`Filmstrip` 隐藏（`ViewerStage` 保持挂载避免重新解码），底部悬浮控制条提供全部操作；`Esc` 退出、`Space` 暂停。
+- **拖放打开**：`.picasa-app` 根节点注册 `OnDragEnter/Over/Leave/Drop`，`CanAcceptDrop` 兼容桌面文件列表、`file://` URI、路径文本与浏览器格式-only 事件；`DragDropOverlay` 显示投放提示。`HandleDropCore` 同步解析本地路径（文件夹→`LoadFolderAsync`，文件→`LoadItemsAsync(..., enterFirst 单张)`），无路径 `StorageFile` 走 `CreatePickedItemAsync`；浏览器目录拖放由 `picasa-browser.js` window capture 监听 `webkitGetAsEntry` 递归遍历，`BrowserFileBridge.TakeDroppedAsync` 取回文件记录（`\u0001` 表示空目录，文件夹一律进入图库网格；普通图片文件仍由 AwAUI 拖放管线处理，单张进入查看器）。
+- **双指捏合与惯性平移（`ViewerStage` + `StageController`）**：`DrawingSurface` 挂载 `PinchGestureRecognizer` 并处理 `OnPinch`/`OnSmartMagnify`；触摸双指或平台触控板捏合（macOS/iOS/Wayland/Browser ctrl+wheel）统一进入 `StageController.Pinch`，按累计 `PinchEvent.Scale` 计算相对上一帧的倍率（AwAUI 的 `DeltaScale` 是累计缩放的加性差，多步捏合必须用累计值比例才能精确）以焦点为锚缩放，并用双指焦点位移做双指平移；多指针时取消单指拖拽会话。单指/鼠标拖拽记录 120ms 样本窗口并平滑估算速度，松手超过 140 px/s 启动帧循环惯性（时间常数 280ms、24 px/s 停止阈值、边界处对应轴速度归零、最大 6000 px/s）；新的指针/滚轮/适应/缩放/切图都会取消惯性。`SmartMagnify` 在焦点切换适应/100%。
+- **测试**：新增 `FeatureTests` 9 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；Unix 回收站）。总计 33 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。

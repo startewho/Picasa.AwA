@@ -882,6 +882,7 @@ internal static class AppStyles
             display: flex;
             flex-direction: column;
             background-color: var(--app-bg);
+            position: relative;
         }
 
         .viewer-main {
@@ -1279,6 +1280,231 @@ internal static class AppStyles
             text-overflow: ellipsis;
         }
 
+        /* ------------------------------------------------ context menu / drop / slideshow */
+
+        .context-menu-backdrop {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.001);
+            z-index: 70;
+        }
+
+        .context-menu {
+            position: fixed;
+            z-index: 80;
+            min-width: 216px;
+            max-width: calc(100vw - 16px);
+            max-height: calc(100vh - 16px);
+            overflow-y: auto;
+            padding: 6px;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            background-color: var(--app-surface-raised);
+            border: 1px solid var(--app-sheet-border);
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);
+            color: var(--app-text);
+        }
+
+        .ctx-item {
+            height: 34px;
+            padding-left: 10px;
+            padding-right: 10px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--app-text);
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            transition: background-color 110ms ease, color 110ms ease;
+        }
+
+        .ctx-item:hover,
+        .ctx-item:focus {
+            background-color: var(--app-hover-strong);
+            color: var(--app-text-strong);
+        }
+
+        .ctx-item.danger {
+            color: var(--app-danger-text);
+        }
+
+        .ctx-item.danger:hover,
+        .ctx-item.danger:focus {
+            background-color: var(--app-danger-hover);
+            color: var(--app-danger-text);
+        }
+
+        .ctx-item.disabled {
+            opacity: 0.4;
+            pointer-events: none;
+        }
+
+        .ctx-icon {
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--app-text-muted);
+        }
+
+        .ctx-item.danger .ctx-icon {
+            color: var(--app-danger-icon);
+        }
+
+        .ctx-label {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .ctx-shortcut {
+            padding-left: 16px;
+            font-size: 11px;
+            color: var(--app-text-muted);
+            flex-shrink: 0;
+        }
+
+        .ctx-sep {
+            height: 1px;
+            margin-top: 4px;
+            margin-bottom: 4px;
+            margin-left: 6px;
+            margin-right: 6px;
+            background-color: var(--app-border-soft);
+            flex-shrink: 0;
+        }
+
+        .drop-overlay {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 65;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: rgba(8, 11, 16, 0.58);
+            pointer-events: none;
+        }
+
+        .drop-card {
+            padding: 28px 38px;
+            border-radius: 20px;
+            border: 2px dashed var(--app-accent);
+            background-color: var(--app-sheet-bg);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            color: var(--app-text-strong);
+            text-align: center;
+        }
+
+        .drop-icon {
+            width: 60px;
+            height: 60px;
+            border-radius: 18px;
+            background-color: var(--app-accent-soft);
+            color: var(--app-accent-text-soft);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 4px;
+        }
+
+        .drop-title {
+            font-size: 17px;
+            font-weight: 700;
+            color: var(--app-text-strong);
+        }
+
+        .drop-desc {
+            font-size: 12px;
+            color: var(--app-text-muted);
+        }
+
+        .slideshow-overlay {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 18px;
+            z-index: 30;
+            display: flex;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .slideshow-bar {
+            pointer-events: auto;
+            height: 48px;
+            padding-left: 12px;
+            padding-right: 8px;
+            border-radius: 24px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background-color: var(--app-overlay-strong);
+            border: 1px solid var(--app-sheet-border);
+            box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
+            color: var(--app-overlay-text);
+        }
+
+        .slideshow-info {
+            max-width: 210px;
+            padding-left: 4px;
+            padding-right: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+        }
+
+        .slideshow-count {
+            font-size: 12px;
+            font-weight: 650;
+            color: var(--app-text-strong);
+            white-space: nowrap;
+        }
+
+        .slideshow-name {
+            font-size: 10px;
+            color: var(--app-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .slideshow-btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
+        }
+
+        .slideshow-bar .chip-btn {
+            height: 30px;
+            border-radius: 10px;
+            padding-left: 9px;
+            padding-right: 10px;
+        }
+
+        .slideshow-exit {
+            color: var(--app-danger-text);
+        }
+
         /* ------------------------------------------------ responsive */
 
         @media (max-width: 900px) {
@@ -1444,6 +1670,14 @@ internal static class AppStyles
 
             .toast-layer {
                 bottom: 72px;
+            }
+
+            .slideshow-overlay {
+                bottom: 10px;
+            }
+
+            .slideshow-info {
+                display: none;
             }
         }
 

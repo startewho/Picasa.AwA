@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AwA.Arc;
+using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -31,7 +32,9 @@ public sealed class AppStore
     private int _animGen;
     private int _frameGen;
     private int _toastSeq;
+    private int _contextSeq;
     private bool _upgradeInFlight;
+    private TimeSpan _slideshowDue = TimeSpan.MinValue;
 
     public AppStore()
     {
@@ -55,6 +58,8 @@ public sealed class AppStore
     public State<string> StatusText { get; } = new("");
     public State<string> ToastText { get; } = new("");
     public State<bool> IsLightTheme { get; } = new(false);
+    public State<bool> IsDragOver { get; } = new(false);
+    public State<ContextMenuRequest?> ContextMenu { get; } = new((ContextMenuRequest?)null);
 
     // ---- library view state
     public State<string> SearchQuery { get; } = new("");
@@ -75,6 +80,11 @@ public sealed class AppStore
     public State<string> FrameNote { get; } = new("");
     public State<bool> IsAnimationPlaying { get; } = new(false);
     public State<int> CurrentFrameIndex { get; } = new(0);
+
+    // ---- slideshow state
+    public State<bool> IsSlideshowActive { get; } = new(false);
+    public State<bool> IsSlideshowPaused { get; } = new(false);
+    public State<int> SlideshowIntervalSeconds { get; } = new(3);
 
     // ------------------------------------------------------------------ setup
 
@@ -310,6 +320,9 @@ public sealed class AppStore
     {
         _docGen++;
         StopDocumentWork();
+        CloseContextMenu();
+        if (IsDragOver.Peek()) IsDragOver.Value = false;
+        StopSlideshow();
         Screen.Value = AppScreen.Library;
         ActiveIndex.Value = -1;
         InfoOpen.Value = false;
@@ -616,33 +629,38 @@ public sealed class AppStore
         {
             var picked = await pick().ConfigureAwait(false);
             if (picked is null) return;
-            var items = new List<MediaItem>();
-            foreach (var file in picked.Files)
-            {
-                var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
-                if (!FormatCatalog.IsKnownExtension(ext)) continue;
-                var title = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
-                items.Add(new MediaItem
-                {
-                    Id = "folder:" + title + "/" + file.RelativePath.Replace('\\', '/'),
-                    Name = file.Name,
-                    Location = file.RelativePath,
-                    FilePath = null,
-                    Extension = ext,
-                    SizeBytes = Math.Max(0, file.SizeBytes),
-                    ModifiedUtc = file.ModifiedUtc,
-                    FolderName = title,
-                    OpenReadAsync = file.OpenReadAsync,
-                    CanDelete = false,
-                });
-            }
             var folderTitle = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
+            var items = BuildBrowserItems(picked, folderTitle);
             Post(() => _ = LoadItemsAsync(items, LibrarySource.Folder, folderTitle, null, false));
         }
         catch (Exception ex)
         {
             Toast("打开文件夹失败：" + Short(ex.Message, 80));
         }
+    }
+
+    private static IReadOnlyList<MediaItem> BuildBrowserItems(BrowserFolderPick picked, string title)
+    {
+        var items = new List<MediaItem>();
+        foreach (var file in picked.Files)
+        {
+            var ext = Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
+            if (!FormatCatalog.IsKnownExtension(ext)) continue;
+            items.Add(new MediaItem
+            {
+                Id = "folder:" + title + "/" + file.RelativePath.Replace('\\', '/'),
+                Name = file.Name,
+                Location = file.RelativePath,
+                FilePath = null,
+                Extension = ext,
+                SizeBytes = Math.Max(0, file.SizeBytes),
+                ModifiedUtc = file.ModifiedUtc,
+                FolderName = title,
+                OpenReadAsync = file.OpenReadAsync,
+                CanDelete = false,
+            });
+        }
+        return items;
     }
 
     public async Task OpenFolderPickerAsync(PlatformServices platform)
@@ -795,6 +813,7 @@ public sealed class AppStore
         if (!force && index == ActiveIndex.Peek() && Screen.Peek() == AppScreen.Viewer && Phase.Peek() is DocumentPhase.Ready or DocumentPhase.Loading)
             return Task.CompletedTask;
         ActiveIndex.Value = index;
+        _slideshowDue = TimeSpan.MinValue;
         LoadActive();
         return Task.CompletedTask;
     }
@@ -826,6 +845,7 @@ public sealed class AppStore
         int index = ActiveIndex.Peek();
         if (index < 0 || index >= entries.Count) return;
         var item = entries[index].Item;
+        _slideshowDue = TimeSpan.MinValue;
         StopDocumentWork();
         int gen = ++_docGen;
         var cts = new CancellationTokenSource();
@@ -1107,12 +1127,481 @@ public sealed class AppStore
         }, ct);
     }
 
+    // ------------------------------------------------------------------ context menu / item actions
+
+    public int FindEntryIndex(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return -1;
+        var entries = Entries.Peek();
+        for (int i = 0; i < entries.Count; i++)
+            if (string.Equals(entries[i].Item.Id, id, StringComparison.Ordinal)) return i;
+        return -1;
+    }
+
+    public MediaItem? SelectedItem()
+    {
+        int idx = FindEntryIndex(SelectedId.Peek());
+        return idx >= 0 ? Entries.Peek()[idx].Item : null;
+    }
+
+    public void OpenContextMenu(ContextMenuKind kind, MediaItem? item, float x, float y)
+    {
+        if (kind == ContextMenuKind.Item && item is null) kind = Screen.Peek() == AppScreen.Viewer ? ContextMenuKind.ViewerBackground : ContextMenuKind.LibraryBackground;
+        if (kind == ContextMenuKind.Item && item is not null && Screen.Peek() == AppScreen.Library)
+            SelectedId.Value = item.Id;
+        ContextMenu.Value = new ContextMenuRequest(kind, item, x, y, ++_contextSeq);
+    }
+
+    public void CloseContextMenu()
+    {
+        if (ContextMenu.Peek() is not null) ContextMenu.Value = null;
+    }
+
+    public bool CanRecycleItem(MediaItem? item) =>
+        item is not null && RecycleBin.IsDesktopFileSystem && !string.IsNullOrWhiteSpace(item.FilePath);
+
+    /// <summary>Copies the decoded image pixels to the system clipboard. All clipboard calls happen on the UI thread.</summary>
+    public void CopyImageAsync(PlatformServices platform, MediaItem? item = null)
+    {
+        item ??= Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
+        if (item is null) { Toast("没有可复制的图片"); return; }
+        var clipboard = platform.Clipboard;
+        bool supportsImage = clipboard.IsSupported && (clipboard.SupportedFormats & ClipboardFormats.Image) != 0;
+        if (!supportsImage)
+        {
+            if (clipboard.IsSupported && (clipboard.SupportedFormats & ClipboardFormats.Text) != 0 && !string.IsNullOrWhiteSpace(item.FilePath))
+                StartTextClipboardCopy(platform, item.FilePath!, "当前平台不支持复制图片，已复制文件路径");
+            else
+                Toast("当前平台不支持复制图片");
+            return;
+        }
+
+        var active = ActiveItem();
+        if (Screen.Peek() == AppScreen.Viewer && active is not null && active.Id == item.Id
+            && Phase.Peek() == DocumentPhase.Ready && Stage.Bitmap is { } stageBmp && !Stage.IsPlaceholder)
+        {
+            Bitmap? snapshot = null;
+            try
+            {
+                var rgba = stageBmp.ToRgbaUnpremultiplied();
+                snapshot = Bitmap.FromRgbaUnpremultiplied(rgba, new PixelSize(stageBmp.Width, stageBmp.Height));
+            }
+            catch { snapshot = null; }
+            if (snapshot is null) { Toast("复制图片失败"); return; }
+            var snap = snapshot;
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BeginClipboardImageWrite(platform, snap, () => snap.Dispose(), tcs);
+            return;
+        }
+
+        var target = item;
+        _ = Task.Run(async () =>
+        {
+            BitmapDecodeResult? decoded = null;
+            try
+            {
+                decoded = await _codec.DecodeFrameToBitmapAsync(target, 0, AppLimits.DisplayPixels, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                decoded?.DisposeAll();
+                decoded = null;
+            }
+            var result = decoded;
+            Post(() =>
+            {
+                if (result is null) { Toast("无法读取图片"); return; }
+                BeginClipboardImageWrite(platform, result.Bitmap, () => result.DisposeAll(), null);
+            });
+        });
+    }
+
+    private void BeginClipboardImageWrite(PlatformServices platform, Bitmap bitmap, Action cleanup, TaskCompletionSource<bool>? tcs)
+    {
+        Task<bool> task;
+        try { task = platform.Clipboard.SetImageAsync(bitmap); }
+        catch { task = Task.FromResult(false); }
+        _ = CompleteClipboardTaskAsync(task, cleanup, "已复制图片到剪贴板", "复制图片失败：剪贴板不可用", tcs);
+    }
+
+    private async Task CompleteClipboardTaskAsync(Task<bool> task, Action? cleanup, string okText, string failText, TaskCompletionSource<bool>? tcs = null)
+    {
+        bool ok = false;
+        try { ok = await task.ConfigureAwait(false); }
+        catch { ok = false; }
+        Post(() =>
+        {
+            try { cleanup?.Invoke(); } catch { }
+            Toast(ok ? okText : failText);
+            tcs?.TrySetResult(ok);
+        });
+    }
+
+    private void StartTextClipboardCopy(PlatformServices platform, string text, string okText)
+    {
+        Task<bool> task;
+        try { task = platform.Clipboard.SetTextAsync(text); }
+        catch { task = Task.FromResult(false); }
+        _ = CompleteClipboardTaskAsync(task, null, okText, "复制失败：剪贴板不可用");
+    }
+
+    /// <summary>Copies the real file to the clipboard file list when supported, otherwise copies its path as text.</summary>
+    public void CopyFileAsync(PlatformServices platform, MediaItem? item = null)
+    {
+        item ??= Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
+        string? path = item?.FilePath;
+        if (string.IsNullOrWhiteSpace(path)) { Toast("这张图片没有本地文件路径"); return; }
+        var clipboard = platform.Clipboard;
+        if (!clipboard.IsSupported) { Toast("当前平台不支持剪贴板"); return; }
+        bool canFiles = (clipboard.SupportedFormats & ClipboardFormats.Files) != 0;
+        bool canText = (clipboard.SupportedFormats & ClipboardFormats.Text) != 0;
+        if (!canFiles && !canText) { Toast("当前平台不支持复制文件"); return; }
+        if (canFiles && File.Exists(path))
+        {
+            Task<StorageFile?> lookup;
+            try { lookup = platform.Files.TryGetFileFromPathAsync(path!); }
+            catch { lookup = Task.FromResult<StorageFile?>(null); }
+            _ = CompleteFileCopyLookupAsync(platform, lookup, path!, canText);
+            return;
+        }
+        if (canText) StartTextClipboardCopy(platform, path!, "已复制文件路径");
+        else Toast("当前平台不支持复制文件");
+    }
+
+    private async Task CompleteFileCopyLookupAsync(PlatformServices platform, Task<StorageFile?> lookup, string path, bool textFallback)
+    {
+        StorageFile? file = null;
+        try { file = await lookup.ConfigureAwait(false); }
+        catch { file = null; }
+        Post(() =>
+        {
+            if (file is not null)
+            {
+                Task<bool> setTask;
+                try { setTask = platform.Clipboard.SetFilesAsync(new[] { file }); }
+                catch { setTask = Task.FromResult(false); }
+                _ = CompleteFileWriteAsync(setTask, platform, path, textFallback);
+            }
+            else if (textFallback) StartTextClipboardCopy(platform, path, "已复制文件路径");
+            else Toast("复制文件失败：找不到文件");
+        });
+    }
+
+    private async Task CompleteFileWriteAsync(Task<bool> setTask, PlatformServices platform, string path, bool textFallback)
+    {
+        bool ok = false;
+        try { ok = await setTask.ConfigureAwait(false); }
+        catch { ok = false; }
+        Post(() =>
+        {
+            if (ok) { Toast("已复制文件到剪贴板"); return; }
+            if (textFallback) StartTextClipboardCopy(platform, path, "已复制文件路径");
+            else Toast("复制文件失败：剪贴板不可用");
+        });
+    }
+
+    private void ForgetStoredItem(MediaItem item)
+    {
+        if (OperatingSystem.IsBrowser() && string.IsNullOrEmpty(item.FilePath)) _sessionItems.Remove(item.Id);
+        var key = StorageKeyOf(item);
+        if (key is null) return;
+        var fav = Favorites.Peek().ToList();
+        var rec = Recents.Peek().ToList();
+        int removedFav = fav.RemoveAll(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+        int removedRec = rec.RemoveAll(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+        if (removedFav > 0) Favorites.Value = fav.ToArray();
+        if (removedRec > 0) Recents.Value = rec.ToArray();
+        if (removedFav > 0 || removedRec > 0) SaveLists();
+    }
+
+    public void DeleteItem(MediaItem item)
+    {
+        CloseContextMenu();
+        int index = FindEntryIndex(item.Id);
+        if (index < 0) return;
+        string? path = item.FilePath;
+        bool desktopPath = RecycleBin.IsDesktopFileSystem && !string.IsNullOrWhiteSpace(path);
+        bool recycled = false;
+        if (desktopPath && File.Exists(path))
+        {
+            if (!RecycleBin.TryMoveToRecycleBin(path!, out var error))
+            {
+                Toast("无法移到回收站：" + Short(error ?? "", 60));
+                return;
+            }
+            recycled = true;
+        }
+
+        ForgetStoredItem(item);
+        var entries = Entries.Peek().ToList();
+        entries.RemoveAt(index);
+        Entries.Value = entries.ToArray();
+        string message = recycled ? "已移到回收站" : desktopPath ? "文件已不存在，已从列表移除" : "已从列表移除";
+
+        if (Screen.Peek() == AppScreen.Viewer)
+        {
+            int active = ActiveIndex.Peek();
+            if (entries.Count == 0)
+            {
+                GoLibrary();
+                Toast(message);
+                return;
+            }
+            int newActive = index < active ? active - 1 : Math.Min(active, entries.Count - 1);
+            if (index <= active)
+            {
+                ActiveIndex.Value = newActive;
+                SelectedId.Value = entries[newActive].Item.Id;
+                _slideshowDue = TimeSpan.MinValue;
+                LoadActive();
+            }
+            else if (SelectedId.Peek() == item.Id)
+            {
+                SelectedId.Value = entries[Math.Clamp(active, 0, entries.Count - 1)].Item.Id;
+            }
+        }
+        else if (SelectedId.Peek() == item.Id)
+        {
+            SelectedId.Value = "";
+        }
+        Toast(message);
+    }
+
+    public void DeleteItemById(string id)
+    {
+        int idx = FindEntryIndex(id);
+        if (idx >= 0) DeleteItem(Entries.Peek()[idx].Item);
+    }
+
+    public void DeleteCurrentOrSelected()
+    {
+        var item = Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
+        if (item is not null) DeleteItem(item);
+    }
+
+    // ------------------------------------------------------------------ slideshow
+
+    public static IReadOnlyList<int> SlideshowIntervals { get; } = [2, 3, 5, 10];
+
+    public void StartSlideshow() => StartSlideshowFrom(null);
+
+    public void StartSlideshowFrom(MediaItem? item)
+    {
+        var entries = Entries.Peek();
+        if (entries.Count == 0) { Toast("没有可播放的图片"); return; }
+        CloseContextMenu();
+        int index = item is not null ? FindEntryIndex(item.Id) : -1;
+        if (index < 0) index = Screen.Peek() == AppScreen.Viewer ? ActiveIndex.Peek() : FindEntryIndex(SelectedId.Peek());
+        if (index < 0 || index >= entries.Count) index = 0;
+        if (Screen.Peek() != AppScreen.Viewer) EnterViewer(index);
+        else if (index != ActiveIndex.Peek()) _ = SelectIndexAsync(index, force: true);
+        IsSlideshowPaused.Value = false;
+        IsSlideshowActive.Value = true;
+        _slideshowDue = TimeSpan.MinValue;
+    }
+
+    public void StopSlideshow()
+    {
+        if (IsSlideshowActive.Peek()) IsSlideshowActive.Value = false;
+        if (IsSlideshowPaused.Peek()) IsSlideshowPaused.Value = false;
+        _slideshowDue = TimeSpan.MinValue;
+    }
+
+    public void ToggleSlideshowPause()
+    {
+        if (!IsSlideshowActive.Peek()) return;
+        IsSlideshowPaused.Value = !IsSlideshowPaused.Peek();
+        _slideshowDue = TimeSpan.MinValue;
+    }
+
+    public void SetSlideshowInterval(int seconds)
+    {
+        int next = Math.Clamp(seconds, 1, 60);
+        if (SlideshowIntervalSeconds.Peek() == next) return;
+        SlideshowIntervalSeconds.Value = next;
+        _slideshowDue = TimeSpan.MinValue;
+    }
+
+    public void CycleSlideshowInterval()
+    {
+        int cur = SlideshowIntervalSeconds.Peek();
+        int next = cur < 2 ? 2 : cur < 3 ? 3 : cur < 5 ? 5 : cur < 10 ? 10 : 2;
+        SetSlideshowInterval(next);
+    }
+
+    /// <summary>Driven by PicasaShell's UI clock so slideshow playback pauses correctly in headless tests.</summary>
+    public void TickSlideshow(TimeSpan now)
+    {
+        if (!IsSlideshowActive.Peek()) return;
+        if (Screen.Peek() != AppScreen.Viewer) { StopSlideshow(); return; }
+        if (IsSlideshowPaused.Peek()) { _slideshowDue = TimeSpan.MinValue; return; }
+        if (Phase.Peek() == DocumentPhase.Loading) { _slideshowDue = TimeSpan.MinValue; return; }
+        int interval = Math.Max(1, SlideshowIntervalSeconds.Peek());
+        if (_slideshowDue == TimeSpan.MinValue) { _slideshowDue = now + TimeSpan.FromSeconds(interval); return; }
+        if (now < _slideshowDue) return;
+        _slideshowDue = now + TimeSpan.FromSeconds(interval);
+        var entries = Entries.Peek();
+        if (entries.Count == 0) { StopSlideshow(); return; }
+        if (entries.Count == 1) return;
+        int next = ActiveIndex.Peek() + 1;
+        if (next < 0 || next >= entries.Count) next = 0;
+        _ = SelectIndexAsync(next, force: true);
+    }
+
+    // ------------------------------------------------------------------ drag and drop
+
+    public void SetDragOver(bool over)
+    {
+        if (IsDragOver.Peek() == over) return;
+        IsDragOver.Value = over;
+    }
+
+    public static bool CanAcceptDrop(DataTransfer data)
+    {
+        if (data.Files.Count > 0 || data.Uris.Count > 0) return true;
+        if (data.Custom.ContainsKey("Files") || data.Custom.ContainsKey("text/uri-list")) return true;
+        if (!string.IsNullOrWhiteSpace(data.Text) && LooksLikeLocalPaths(data.Text!)) return true;
+        // Some desktop platforms may not expose data on dragenter; allow if there is no payload at all.
+        if (data.Files.Count == 0 && data.Uris.Count == 0 && data.Custom.Count == 0 && string.IsNullOrEmpty(data.Text) && data.Html is null) return true;
+        return false;
+    }
+
+    private static bool LooksLikeLocalPaths(string text)
+    {
+        foreach (var raw in text.Split('\n'))
+        {
+            string line = raw.Trim().Trim('"');
+            if (line.Length == 0) continue;
+            if (Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.IsFile) return true;
+            if (Path.IsPathRooted(line)) return true;
+        }
+        return false;
+    }
+
+    public void HandleDrop(DataTransfer data)
+    {
+        SetDragOver(false);
+        if (OperatingSystem.IsBrowser() && BrowserFileBridge.TakeDroppedAsync is { } take)
+        {
+            _ = HandleBrowserDropAsync(take, data);
+            return;
+        }
+        HandleDropCore(data);
+    }
+
+    private async Task HandleBrowserDropAsync(Func<Task<BrowserFolderPick?>> take, DataTransfer data)
+    {
+        BrowserFolderPick? pick = null;
+        try { pick = await take().ConfigureAwait(false); }
+        catch { pick = null; }
+        if (pick is not null)
+        {
+            Post(() => OpenBrowserDroppedPick(pick));
+            return;
+        }
+        Post(() => HandleDropCore(data));
+    }
+
+    private void OpenBrowserDroppedPick(BrowserFolderPick pick)
+    {
+        string title = string.IsNullOrWhiteSpace(pick.FolderName) ? "拖放" : pick.FolderName;
+        var items = BuildBrowserItems(pick, title);
+        if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
+        _ = LoadItemsAsync(items, LibrarySource.Folder, title, null, enterFirst: false);
+    }
+
+    private void HandleDropCore(DataTransfer data)
+    {
+        var paths = new List<string>();
+        foreach (var file in data.Files)
+        {
+            if (!string.IsNullOrWhiteSpace(file.Path)) AddUniquePath(paths, file.Path);
+        }
+        foreach (var uri in data.Uris)
+        {
+            if (uri.IsFile) AddUniquePath(paths, uri.LocalPath);
+        }
+        if (!string.IsNullOrWhiteSpace(data.Text))
+        {
+            foreach (var raw in data.Text!.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = raw.Trim().Trim('"');
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.IsFile) AddUniquePath(paths, uri.LocalPath);
+                else if (Path.IsPathRooted(line)) AddUniquePath(paths, line);
+            }
+        }
+
+        var folders = new List<string>();
+        var files = new List<string>();
+        foreach (var path in paths)
+        {
+            if (Directory.Exists(path)) folders.Add(path);
+            else if (File.Exists(path)) files.Add(path);
+        }
+        if (folders.Count > 0)
+        {
+            _ = LoadFolderAsync(folders[0]);
+            return;
+        }
+        if (files.Count > 0)
+        {
+            string folder = Path.GetDirectoryName(files[0]) ?? "";
+            string folderName = "拖放打开";
+            if (folder.Length > 0)
+            {
+                string name = Path.GetFileName(folder);
+                if (name.Length > 0) folderName = name;
+            }
+            var items = new List<MediaItem>();
+            foreach (var file in files)
+            {
+                try { items.Add(MediaItem.FromPath(file, folderName)); }
+                catch { }
+            }
+            if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
+            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? "已打开" : $"已打开 {items.Count} 张图片", folder, enterFirst: items.Count == 1);
+            return;
+        }
+        if (data.Files.Count > 0)
+        {
+            _ = HandlePickedStorageFilesAsync(data);
+            return;
+        }
+        if (data.Uris.Count > 0) Toast("暂不支持打开网络链接，请拖放本地图片或文件夹");
+        else Toast("拖放的内容中没有可查看的图片");
+    }
+
+    private async Task HandlePickedStorageFilesAsync(DataTransfer data)
+    {
+        var items = new List<MediaItem>();
+        try
+        {
+            foreach (var file in data.Files) items.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
+        }
+        catch { }
+        Post(() =>
+        {
+            if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
+            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? "已打开" : $"已打开 {items.Count} 张图片", null, enterFirst: items.Count == 1);
+        });
+    }
+
+    private static void AddUniquePath(List<string> paths, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        foreach (var existing in paths)
+            if (string.Equals(existing, path, StringComparison.OrdinalIgnoreCase)) return;
+        paths.Add(path);
+    }
+
     public void Shutdown()
     {
         CancelScan();
         _docGen++;
         _animGen++;
         StopDocumentWork();
+        StopSlideshow();
         Stage.Detach();
     }
 

@@ -12,7 +12,7 @@ internal sealed class InfoPanel : Component
     protected override Node Build()
     {
         var store = Use<AppStore>();
-        if (!store.InfoOpen.Value) return new Fragment();
+        if (!store.InfoOpen.Value || store.IsSlideshowActive.Value) return new Fragment();
         var entries = store.Entries.Value;
         int index = store.ActiveIndex.Value;
         var item = index >= 0 && index < entries.Count ? entries[index].Item : null;

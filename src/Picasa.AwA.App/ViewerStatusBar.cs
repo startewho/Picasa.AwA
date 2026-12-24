@@ -10,7 +10,8 @@ internal sealed class ViewerBody : Component
     protected override Node Build()
     {
         var store = Use<AppStore>();
-        bool showStrip = store.FilmstripOpen.Value;
+        bool slideshow = store.IsSlideshowActive.Value;
+        bool showStrip = store.FilmstripOpen.Value && !slideshow;
         return new Fragment(
         [
             new ViewerTopBar(),
@@ -30,6 +31,7 @@ internal sealed class ViewerBody : Component
                     },
                     showStrip ? new Filmstrip() : null,
                     new ViewerStatusBar(),
+                    new SlideshowOverlay(),
                 ],
             },
         ]);
@@ -41,6 +43,7 @@ internal sealed class ViewerStatusBar : Component
     protected override Node Build()
     {
         var store = Use<AppStore>();
+        if (store.IsSlideshowActive.Value) return new Fragment();
         var entries = store.Entries.Value;
         int index = store.ActiveIndex.Value;
         var header = store.ActiveHeader.Value;
@@ -74,7 +77,7 @@ internal sealed class ViewerStatusBar : Component
         }
         else
         {
-            children.Add(new Text("滚轮缩放 · 拖拽平移 · 双击切换适应/1:1") { Class = "status-meta desktop-only" });
+            children.Add(new Text("滚轮/双指缩放 · 拖拽/惯性平移 · 右键菜单 · 双击适应/1:1") { Class = "status-meta desktop-only" });
         }
 
         return new Div { Class = "viewer-status", Children = children };

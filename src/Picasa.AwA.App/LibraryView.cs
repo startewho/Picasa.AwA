@@ -116,6 +116,7 @@ internal sealed class SelectionBar : Component
             Children =
             [
                 new Text("已选择：" + selected.Item.Name) { Class = "selection-name" },
+                Ui.TextButton("幻灯片", ArcIcons.Play, _ => store.StartSlideshowFrom(selected.Item), "soft small", tooltip: "从这张图片开始播放幻灯片（F5）"),
                 Ui.TextButton("查看", ArcIcons.Expand, _ => store.EnterViewer(index), "accent small"),
                 Ui.TextButton("取消", ArcIcons.X, _ => store.SelectedId.Value = "", "ghost small", extraClass: "desktop-only"),
             ],

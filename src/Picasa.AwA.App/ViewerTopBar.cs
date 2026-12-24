@@ -10,6 +10,7 @@ internal sealed class ViewerTopBar : Component
     protected override Node Build()
     {
         var store = Use<AppStore>();
+        if (store.IsSlideshowActive.Value) return new Fragment();
         var entries = store.Entries.Value;
         int index = store.ActiveIndex.Value;
         var header = store.ActiveHeader.Value;
@@ -44,6 +45,7 @@ internal sealed class ViewerTopBar : Component
             right.Add(Ui.IconButton(playing ? ArcIcons.Pause : ArcIcons.Play, playing ? "暂停动画" : "播放动画", _ => store.ToggleAnimationPlayback(), active: playing, size: "17px", tooltip: playing ? "暂停动画（空格）" : "播放动画（空格）"));
         }
         right.Add(Ui.IconButton(ArcIcons.Heart, fav ? "取消收藏" : "收藏", _ => store.ToggleFavoriteCurrent(), favorited: fav, size: "18px"));
+        right.Add(Ui.IconButton(ArcIcons.Play, "幻灯片播放", _ => store.StartSlideshow(), size: "18px", tooltip: "幻灯片播放（F5）"));
         right.Add(Ui.IconButton(ArcIcons.Info, infoOpen ? "隐藏信息" : "图片信息", _ => store.InfoOpen.Value = !store.InfoOpen.Value, active: infoOpen, size: "18px", tooltip: "图片信息（I）"));
         right.Add(Ui.IconButton(ArcIcons.Rows2, stripOpen ? "隐藏预览带" : "显示预览带", _ => store.FilmstripOpen.Value = !store.FilmstripOpen.Value, active: stripOpen, size: "18px", tooltip: "底部缩略图预览带（F）"));
         right.Add(Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? "切换到暗色主题" : "切换到亮色主题", _ => store.ToggleTheme(), size: "18px"));

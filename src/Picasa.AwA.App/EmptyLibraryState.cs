@@ -78,6 +78,17 @@ internal sealed class EmptyLibraryState : Component
             children.Add(quickRow);
         }
         children.Add(new Text("支持 JPEG、PNG / APNG、WebP、GIF、TIFF、BMP、ICO / CUR、QOI、Netpbm、JPEG 2000、JBIG2、HEIC 等格式。") { Class = "empty-hint" });
-        return new Div { Class = "empty-state", Children = children };
+        return new Div
+        {
+            Class = "empty-state",
+            OnPointerDown = e =>
+            {
+                if ((e.Button & PointerButtons.Right) == 0) return;
+                store.OpenContextMenu(ContextMenuKind.LibraryBackground, null, e.Position.X, e.Position.Y);
+                e.PreventDefault();
+                e.StopPropagation();
+            },
+            Children = children,
+        };
     }
 }

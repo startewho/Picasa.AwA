@@ -35,6 +35,21 @@ public sealed record MediaEntry(MediaItem Item, ImageHeader? Header, ExifInfo Ex
 
 public sealed record QuickFolder(string Label, string Path);
 
+public enum ContextMenuKind
+{
+    Item,
+    LibraryBackground,
+    ViewerBackground,
+}
+
+/// <summary>An open context menu request anchored at a client-space pointer position.</summary>
+public sealed record ContextMenuRequest(
+    ContextMenuKind Kind,
+    MediaItem? Item,
+    float X,
+    float Y,
+    int Token);
+
 public static class AppLimits
 {
     private static bool Mobile => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
