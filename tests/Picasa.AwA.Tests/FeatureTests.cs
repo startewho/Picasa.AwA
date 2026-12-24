@@ -428,6 +428,37 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Switching_images_animates_slide_and_releases_outgoing_frame()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
+        var store = StoreOf(s);
+        var stage = store.Stage;
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000), "initial open fade-in did not settle");
+        Assert.True(stage.HasImage);
+        store.Next();
+        Assert.True(stage.HasOutgoingFrame, "outgoing frame should stay visible while the next image decodes");
+        Assert.Equal(1, stage.TransitionDirection);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png" && stage.IsTransitionActive, 12000), "next image did not start its switch animation");
+        Assert.True(stage.HasImage);
+        Pump(s, 3);
+        Assert.True(stage.TransitionProgress > 0 && stage.TransitionProgress < 1, $"switch animation should be mid-flight: {stage.TransitionProgress}");
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000), "switch animation did not finish");
+        Assert.Equal(1.0, stage.TransitionProgress, 3);
+        Assert.False(stage.HasOutgoingFrame);
+
+        store.Previous();
+        Assert.Equal(-1, stage.TransitionDirection);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg" && stage.IsTransitionActive, 12000), "previous image did not start its switch animation");
+        Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
+        Assert.True(stage.HasImage);
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Filmstrip_touch_drag_continues_with_inertial_fling()
     {
         string dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "strip-" + Guid.NewGuid().ToString("N"));

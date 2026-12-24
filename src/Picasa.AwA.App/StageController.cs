@@ -69,6 +69,24 @@ public sealed class StageController
     private double _inertiaVx;
     private double _inertiaVy;
 
+    // Image switch transition (directional slide + crossfade).
+    private Bitmap? _outgoingBitmap;
+    private readonly List<Bitmap> _outgoingLevels = new();
+    private bool _outgoingOwns;
+    private int _outgoingWidth;
+    private int _outgoingHeight;
+    private double _outgoingFraction = 1.0;
+    private ViewportTransform _outgoingTransform = new(1, 0, 0);
+    private bool _transitionActive;
+    private bool _transitionPrepared;
+    private bool _pendingImageTransition;
+    private int _transitionDirection;
+    private double _transitionProgress = 1.0;
+    private TimeSpan _transitionStart = TimeSpan.MinValue;
+    private IDisposable? _transitionFrame;
+    private int _transitionGen;
+    private const double TransitionSeconds = 0.26;
+
     public event Action<double, bool>? ZoomChanged;
 
     /// <summary>Raised when the current preview bitmap is upscaled beyond its native resolution and a higher tier is available.</summary>
@@ -91,6 +109,11 @@ public sealed class StageController
     public double Tx => _transform.Tx;
     public double Ty => _transform.Ty;
 
+    internal bool IsTransitionActive => _transitionActive;
+    internal double TransitionProgress => _transitionProgress;
+    internal int TransitionDirection => _transitionDirection;
+    internal bool HasOutgoingFrame => _outgoingBitmap is not null;
+
     public void Attach(DrawingSurfaceElement surface, UIRoot? root)
     {
         _surface = surface;
@@ -106,8 +129,143 @@ public sealed class StageController
     /// </summary>
     public void DetachImmediate() => DetachCore(immediate: true);
 
+    /// <summary>
+    /// Begin an animated switch to a new image. Captures the currently displayed image as the outgoing slide/fade
+    /// layer and returns ownership of the current visual to the transition. <paramref name="direction"/> is +1 for
+    /// next (slide left), -1 for previous (slide right), or 0 for an appear/crossfade transition.
+    /// </summary>
+    public void BeginSwitch(int direction)
+    {
+        CancelMotion();
+        _drag.End();
+        _dragSamples.Clear();
+        _multiTouch = false;
+        _pinchActive = false;
+        StopTransitionTimer();
+        _transitionActive = false;
+        bool hasCurrent = _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
+        if (hasCurrent)
+        {
+            // A previous transition may still own an older outgoing layer; retire it before capturing the current visual.
+            ReleaseOutgoing(immediate: false);
+            _outgoingBitmap = _bitmap;
+            _outgoingOwns = _ownsBitmap;
+            _outgoingLevels.Clear();
+            _outgoingLevels.AddRange(_levels);
+            _outgoingTransform = _transform;
+            _outgoingWidth = _imageWidth;
+            _outgoingHeight = _imageHeight;
+            _outgoingFraction = _decodedFraction;
+            _bitmap = null;
+            _levels.Clear();
+            _ownsBitmap = false;
+            _imageWidth = 0;
+            _imageHeight = 0;
+            _isPlaceholder = false;
+            _canUpgradeDetail = false;
+            _detailRequested = false;
+        }
+        _transitionDirection = Math.Sign(direction);
+        _pendingImageTransition = true;
+        _transitionPrepared = true;
+        _transitionProgress = 0;
+        Invalidate();
+    }
+
+    private void StartTransitionTimer()
+    {
+        StopTransitionTimer();
+        _pendingImageTransition = false;
+        _transitionPrepared = false;
+        if (_root?.Clock is not { } clock)
+        {
+            _transitionActive = false;
+            _transitionProgress = 1;
+            ReleaseOutgoing(immediate: false);
+            return;
+        }
+        _transitionActive = true;
+        _transitionProgress = 0;
+        _transitionStart = clock.Now;
+        int gen = ++_transitionGen;
+        _transitionFrame = clock.ScheduleFrame(() => OnTransitionFrame(gen));
+    }
+
+    private void OnTransitionFrame(int gen)
+    {
+        _transitionFrame = null;
+        if (gen != _transitionGen || !_transitionActive) return;
+        if (_root?.Clock is not { } clock)
+        {
+            FinishTransition();
+            return;
+        }
+        double elapsed = (clock.Now - _transitionStart).TotalSeconds;
+        double raw = Math.Clamp(elapsed / TransitionSeconds, 0.0, 1.0);
+        // Cubic ease-out: immediate response, soft landing.
+        _transitionProgress = 1.0 - Math.Pow(1.0 - raw, 3.0);
+        Invalidate();
+        if (raw >= 1.0)
+        {
+            FinishTransition();
+            return;
+        }
+        _transitionFrame = clock.ScheduleFrame(() => OnTransitionFrame(gen));
+    }
+
+    private void FinishTransition()
+    {
+        StopTransitionTimer();
+        _transitionActive = false;
+        _transitionProgress = 1.0;
+        ReleaseOutgoing(immediate: false);
+        Invalidate();
+    }
+
+    private void StopTransitionTimer()
+    {
+        _transitionGen++;
+        _transitionFrame?.Dispose();
+        _transitionFrame = null;
+        _transitionStart = TimeSpan.MinValue;
+    }
+
+    private void CancelTransition(bool immediate)
+    {
+        StopTransitionTimer();
+        _transitionActive = false;
+        _transitionProgress = 1.0;
+        _pendingImageTransition = false;
+        _transitionPrepared = false;
+        ReleaseOutgoing(immediate);
+    }
+
+    private void ReleaseOutgoing(bool immediate)
+    {
+        if (_outgoingBitmap is not null)
+        {
+            if (_outgoingOwns)
+            {
+                if (immediate) TryDispose(_outgoingBitmap);
+                else Retire(_outgoingBitmap);
+            }
+            _outgoingBitmap = null;
+            _outgoingOwns = false;
+        }
+        foreach (var level in _outgoingLevels)
+        {
+            if (immediate) TryDispose(level);
+            else Retire(level);
+        }
+        _outgoingLevels.Clear();
+        _outgoingWidth = 0;
+        _outgoingHeight = 0;
+        _outgoingFraction = 1.0;
+    }
+
     private void DetachCore(bool immediate)
     {
+        CancelTransition(immediate);
         CancelMotion();
         _drag.End();
         _dragSamples.Clear();
@@ -216,16 +374,21 @@ public sealed class StageController
 
     public void SetEmpty(Bitmap? placeholder = null)
     {
+        bool fromSwitch = _transitionPrepared;
+        _transitionPrepared = false;
+        if (!fromSwitch) CancelTransition(immediate: false);
         CancelMotion();
         _activePointers.Clear();
         _multiTouch = false;
         _pinchActive = false;
         RetireCurrentOwned();
-        _bitmap = placeholder;
-        _imageWidth = placeholder?.Width ?? 0;
-        _imageHeight = placeholder?.Height ?? 0;
+        // While switching images the outgoing layer keeps the stage populated; a cached placeholder would only flash.
+        bool holdOutgoing = fromSwitch && _outgoingBitmap is not null;
+        _bitmap = holdOutgoing ? null : placeholder;
+        _imageWidth = holdOutgoing ? 0 : placeholder?.Width ?? 0;
+        _imageHeight = holdOutgoing ? 0 : placeholder?.Height ?? 0;
         _ownsBitmap = false;
-        _isPlaceholder = placeholder is not null;
+        _isPlaceholder = !holdOutgoing && placeholder is not null;
         _canUpgradeDetail = false;
         _detailRequested = false;
         _decodedFraction = 1.0;
@@ -350,6 +513,18 @@ public sealed class StageController
         {
             _zoomTarget = ViewportMath.Constrain(_zoomTarget with { Scale = Math.Clamp(_zoomTarget.Scale, _minScale, _maxScale) }, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight);
         }
+        if (!preserveView)
+        {
+            if (_transitionActive)
+            {
+                _pendingImageTransition = false;
+                _transitionPrepared = false;
+            }
+            else if (_pendingImageTransition)
+            {
+                StartTransitionTimer();
+            }
+        }
         Invalidate();
         if (!preserveView) NotifyZoom(force: true);
         else RequestDetailIfNeeded();
@@ -373,6 +548,7 @@ public sealed class StageController
     public void Fit()
     {
         if (!HasImage) return;
+        if (_transitionActive) FinishTransition();
         CancelMotion();
         _fitMode = true;
         _needsFit = true;
@@ -389,6 +565,7 @@ public sealed class StageController
     public void ActualSize()
     {
         if (!HasImage) return;
+        if (_transitionActive) FinishTransition();
         CancelMotion();
         EnsureViewport();
         var target = ViewportMath.ScaleAt100Percent(_dpr) / Math.Max(1e-6, _decodedFraction);
@@ -404,6 +581,7 @@ public sealed class StageController
     public void ZoomBy(double factor)
     {
         if (!HasImage) return;
+        if (_transitionActive) FinishTransition();
         CancelMotion();
         EnsureViewport();
         _transform = ViewportMath.ZoomAt(_transform, _viewportWidth / 2.0, _viewportHeight / 2.0, factor, _viewportWidth, _viewportHeight, _imageWidth, _imageHeight, _minScale, _maxScale);
@@ -417,6 +595,7 @@ public sealed class StageController
     public void ToggleFitActual(double anchorX, double anchorY)
     {
         if (!HasImage) return;
+        if (_transitionActive) FinishTransition();
         CancelMotion();
         EnsureViewport();
         var nearFit = _fitMode || Math.Abs(_transform.Scale - _fitScale) <= _fitScale * 0.015;
@@ -445,6 +624,7 @@ public sealed class StageController
     public bool WheelAt(double x, double y, double deltaY)
     {
         if (!HasImage) return false;
+        if (_transitionActive) FinishTransition();
         EnsureViewport();
         CancelInertia();
         var factor = ViewportMath.WheelFactor(deltaY);
@@ -528,6 +708,7 @@ public sealed class StageController
     {
         if (!HasImage) return;
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
+        if (_transitionActive) FinishTransition();
         _activePointers.Add(e.PointerId);
         CancelMotion();
         if (_activePointers.Count > 1 || _multiTouch)
@@ -603,6 +784,7 @@ public sealed class StageController
         if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0.001) scale = _pinchLastScale;
         if (phase == GesturePhase.Started)
         {
+            if (_transitionActive) FinishTransition();
             CancelMotion();
             _drag.End();
             _dragSamples.Clear();
@@ -732,66 +914,123 @@ public sealed class StageController
         var dc = ctx.DrawingContext;
         var box = ctx.ContentBox;
         dc.FillRect(box, _lightStage ? Color.FromRgb(232, 235, 240) : Color.FromRgb(14, 16, 19));
-        if (_bitmap is null || _imageWidth <= 0 || _imageHeight <= 0) return;
-
         double vw = box.Width, vh = box.Height;
         double dpr = ctx.Scale > 0 ? ctx.Scale : 1.0;
-        bool viewportChanged = !_hasViewport || Math.Abs(vw - _viewportWidth) > 0.1 || Math.Abs(vh - _viewportHeight) > 0.1 || Math.Abs(dpr - _dpr) > 0.001;
-        if (viewportChanged)
+        bool hasIncoming = _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
+
+        if (hasIncoming)
         {
-            _viewportWidth = vw;
-            _viewportHeight = vh;
-            _dpr = dpr;
-            _hasViewport = vw > 0 && vh > 0;
-            RecalculateScales();
-            if (_hasViewport)
+            bool viewportChanged = !_hasViewport || Math.Abs(vw - _viewportWidth) > 0.1 || Math.Abs(vh - _viewportHeight) > 0.1 || Math.Abs(dpr - _dpr) > 0.001;
+            if (viewportChanged)
             {
-                if (_fitMode || _needsFit)
+                _viewportWidth = vw;
+                _viewportHeight = vh;
+                _dpr = dpr;
+                _hasViewport = vw > 0 && vh > 0;
+                RecalculateScales();
+                if (_hasViewport)
                 {
-                    _transform = ComputeFitTransform();
-                    _needsFit = false;
+                    if (_fitMode || _needsFit)
+                    {
+                        _transform = ComputeFitTransform();
+                        _needsFit = false;
+                    }
+                    else
+                    {
+                        _transform = ViewportMath.Constrain(_transform, vw, vh, _imageWidth, _imageHeight);
+                    }
+                }
+                if (_zoomAnimating)
+                {
+                    _zoomTarget = ViewportMath.Constrain(_zoomTarget with { Scale = Math.Clamp(_zoomTarget.Scale, _minScale, _maxScale) }, vw, vh, _imageWidth, _imageHeight);
                 }
                 else
                 {
-                    _transform = ViewportMath.Constrain(_transform, vw, vh, _imageWidth, _imageHeight);
+                    _zoomTarget = _transform;
                 }
+                ScheduleZoomNotification();
             }
-            if (_zoomAnimating)
-            {
-                _zoomTarget = ViewportMath.Constrain(_zoomTarget with { Scale = Math.Clamp(_zoomTarget.Scale, _minScale, _maxScale) }, vw, vh, _imageWidth, _imageHeight);
-            }
-            else
-            {
-                _zoomTarget = _transform;
-            }
-            ScheduleZoomNotification();
         }
 
-        var x = box.Left + _transform.Tx;
-        var y = box.Top + _transform.Ty;
-        double w = _imageWidth * _transform.Scale;
-        double h = _imageHeight * _transform.Scale;
-        if (w < 0.5 || h < 0.5) return;
-        var dest = new Rect((float)x, (float)y, (float)w, (float)h);
-        dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 4), Color.FromRgba(0, 0, 0, _lightStage ? (byte)26 : (byte)70));
-        dc.DrawImage(SelectDisplayBitmap(w, dpr), dest, ImageSampling.Linear);
+        // While the next image decodes, keep the previous image on screen instead of flashing the background.
+        if (!hasIncoming)
+        {
+            if (_outgoingBitmap is not null && _outgoingWidth > 0 && _outgoingHeight > 0)
+                DrawImageLayer(dc, box, _outgoingBitmap, _outgoingLevels, _outgoingWidth, _outgoingHeight, _outgoingTransform, 0, 0, 1f, dpr, shadow: true);
+            return;
+        }
+
+        if (_transitionActive && _transitionProgress < 1.0)
+        {
+            double p = Math.Clamp(_transitionProgress, 0.0, 1.0);
+            double dir = _transitionDirection;
+            double span = vw * 0.30;
+            double inDx = dir * span * (1.0 - p);
+            float inAlpha = (float)Math.Clamp(p * 2.1, 0.0, 1.0);
+            // Opening an image fades it in with a subtle settle; navigating slides horizontally.
+            double inScale = dir == 0 ? 0.985 + 0.015 * p : 1.0;
+            if (_outgoingBitmap is not null && _outgoingWidth > 0 && _outgoingHeight > 0)
+            {
+                double outDx = -dir * span * p;
+                float outAlpha = (float)Math.Clamp(1.0 - p * 1.3, 0.0, 1.0);
+                if (outAlpha > 0.001)
+                    DrawImageLayer(dc, box, _outgoingBitmap, _outgoingLevels, _outgoingWidth, _outgoingHeight, _outgoingTransform, outDx, 0, outAlpha, dpr, shadow: false);
+            }
+            DrawImageLayer(dc, box, _bitmap!, _levels, _imageWidth, _imageHeight, _transform, inDx, 0, inAlpha, dpr, shadow: true, scaleOverride: inScale);
+            return;
+        }
+
+        DrawImageLayer(dc, box, _bitmap!, _levels, _imageWidth, _imageHeight, _transform, 0, 0, 1f, dpr, shadow: true);
+    }
+
+    private void DrawImageLayer(
+        DrawingContext dc,
+        Rect box,
+        Bitmap baseBitmap,
+        IReadOnlyList<Bitmap> levels,
+        int width,
+        int height,
+        ViewportTransform transform,
+        double dx,
+        double dy,
+        float opacity,
+        double dpr,
+        bool shadow,
+        double scaleOverride = 1.0)
+    {
+        double fullW = width * transform.Scale;
+        double fullH = height * transform.Scale;
+        if (fullW < 0.5 || fullH < 0.5) return;
+        double cx = box.Left + transform.Tx + fullW / 2.0 + dx;
+        double cy = box.Top + transform.Ty + fullH / 2.0 + dy;
+        double w = fullW * scaleOverride;
+        double h = fullH * scaleOverride;
+        var dest = new Rect((float)(cx - w / 2.0), (float)(cy - h / 2.0), (float)w, (float)h);
+        if (shadow)
+        {
+            byte alpha = (byte)Math.Round((_lightStage ? 26 : 70) * opacity);
+            if (alpha > 0)
+                dc.FillRect(new Rect(dest.X - 1, dest.Y + 3, dest.Width + 2, dest.Height + 4), Color.FromRgba(0, 0, 0, alpha));
+        }
+        var bitmap = SelectDisplayBitmap(baseBitmap, levels, w, dpr);
+        if (opacity >= 0.999f) dc.DrawImage(bitmap, dest, ImageSampling.Linear);
+        else dc.DrawImage(bitmap, dest, ImageSampling.Linear, opacity);
     }
 
     /// <summary>
     /// Picks the largest prebuilt pyramid level that will not make AwAUI synthesize a mip level (level &gt; 0)
     /// during rendering; drawing level 0 directly keeps zoom frames fast and hitch-free.
     /// </summary>
-    private Bitmap SelectDisplayBitmap(double displayLogicalWidth, double dpr)
+    private static Bitmap SelectDisplayBitmap(Bitmap baseBitmap, IReadOnlyList<Bitmap> levels, double displayLogicalWidth, double dpr)
     {
-        var baseBitmap = _bitmap!;
-        if (_levels.Count == 0 || displayLogicalWidth <= 0 || dpr <= 0) return baseBitmap;
+        if (levels.Count == 0 || displayLogicalWidth <= 0 || dpr <= 0) return baseBitmap;
         double maxSourceWidth = displayLogicalWidth * dpr * 1.36; // safely below AwAUI's sqrt(2) mip threshold
         if (baseBitmap.Width <= maxSourceWidth) return baseBitmap;
-        foreach (var level in _levels)
+        foreach (var level in levels)
         {
             if (level.Width <= maxSourceWidth) return level;
         }
-        return _levels[^1];
+        return levels[^1];
     }
 
     private void EnsureViewport()

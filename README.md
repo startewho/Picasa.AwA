@@ -52,21 +52,23 @@
 
 ### 查看器
 - 深色/浅色自绘 `DrawingSurface` 舞台：滚轮锚点缩放、拖拽平移、**双指捏合缩放（两指同时平移）**、**松手惯性平移**、双击或缩放读数 chip 点击切换适应/100%、Fit/1:1/± 按钮。
+- **切换图片动画**：上一张/下一张（键盘、左右导航、胶片带点击、触摸滑动、幻灯片自动推进）时旧图随方向滑出并淡出、新图从反方向滑入并淡入（260ms 三次缓出），新图解码期间保持旧图显示不闪黑；从图库/文件夹打开图片淡入并轻微缩放落位。
 - **右键菜单**：图库缩略图、底部预览带、查看器舞台/背景与空状态均支持右键菜单（`Esc` 或点击空白关闭），菜单随指针定位并自动钳制在窗口内；动作包括查看、幻灯片播放、复制图片、复制文件/路径、收藏、移到回收站/从列表移除与打开文件夹等。
 - **剪贴板**：`复制图片` 将解码后的 RGBA 位图经 `Platform.Clipboard.SetImageAsync` 写入系统剪贴板（键盘 `Ctrl+C`）；桌面端 `复制文件` 写入文件列表，平台不支持文件格式时回退复制路径。
 - **删除 / 回收站**：桌面端 `Delete` 或菜单将真实文件移入系统回收站——Windows 调用 `SHFileOperationW(FOF_ALLOWUNDO)`，macOS 移入 `~/.Trash`，Linux 按 freedesktop Trash 规范写入 `Trash/files` 与 `.trashinfo`；Android/iOS/浏览器没有可回收集的文件时仅从当前列表移除并提示，绝不删除源文件。删除当前图片后自动切到下一张/上一张或返回图库，并从收藏/最近查看中清理记录。
-- **幻灯片播放**：查看器顶栏、图库选择条、右键菜单或 `F5` 开始；播放时隐藏常规工具栏/胶片带/信息栏，底部悬浮控制条提供上一张、暂停/继续、下一张、2/3/5/10 秒间隔切换与退出；`Esc` 退出、`Space` 暂停；到末尾自动循环，图片加载期间自动等待。
-- **拖放打开**：向窗口拖入图片文件或文件夹时显示全屏虚线投放提示；单张图片直接进入查看器、多张图片与文件夹进入图库。桌面端支持文件列表/`file://` URI/路径文本；浏览器端除普通文件拖放外，通过 `wwwroot/picasa-browser.js` 的 window capture `drop` 监听与 `webkitGetAsEntry` 递归读取拖入目录并复用 `BrowserFolderPicker` 句柄管线（`BrowserFileBridge.TakeDroppedAsync`）。
+- **幻灯片播放**：查看器顶栏、右键菜单或 `F5` 开始；播放时隐藏常规工具栏/胶片带/信息栏，底部悬浮控制条提供上一张、暂停/继续、下一张、2/3/5/10 秒间隔切换与退出；`Esc` 退出、`Space` 暂停；到末尾自动循环，图片加载期间自动等待。
+- **拖放打开**：向窗口拖入图片文件或文件夹时显示全屏虚线投放提示；单张图片直接进入查看器，多张图片进入图库，文件夹自动扫描并打开第一张图片。桌面端支持文件列表/`file://` URI/路径文本；浏览器端除普通文件拖放外，通过 `wwwroot/picasa-browser.js` 的 window capture `drop` 监听与 `webkitGetAsEntry` 递归读取拖入目录并复用 `BrowserFolderPicker` 句柄管线（`BrowserFileBridge.TakeDroppedAsync`）。
 - **流畅滚轮缩放**：解码时后台预构建 2× 盒式降采样的显示位图金字塔，缩放时按屏幕设备尺寸选择最接近的层级并以 level-0 双线性绘制，避免 AwAUI 在 UI 线程跨 mip 层级时扫描整张位图造成的卡顿；滚轮输入累积到目标变换并随帧以 60 ms 指数缓动平滑过渡（高刷新率滚轮/触控板自动合并）。
 - **自适应清晰度**：打开大图时先加载预览分辨率并提示“放大时自动提升清晰度”；放大到超过当前位图物理分辨率 1.15 倍时，后台自动提升到完整级别（受 24 MP / 8 MP 预算约束），并复用预览位图金字塔作为低层级、按解码比例补偿变换，保持当前缩放、百分比读数与屏幕画面大小不跳动。缩放百分比按原图源像素计算（预览与完整位图一致）。
-- 底部预览带：完全自绘 + 虚拟化，滚轮横向滚动、鼠标/单指拖拽滚动（>5px 视为拖动，不误选）、**松手惯性滑动**、点击切换当前图片；当前项自动居中；状态点区分动图 / 多页 / HDR / 损坏；颜色随主题切换。
+- 底部预览带：完全自绘 + 虚拟化，滚轮横向滚动、鼠标/单指拖拽滚动（>5px 视为拖动，不误选）、**松手惯性滑动**、点击切换当前图片；当前项自动居中（切换图片时 190ms 缓出平滑滚动）；状态点区分动图 / 多页 / HDR / 损坏；颜色随主题切换。
+- **界面微动画**：右键菜单弹出缩放、信息面板/移动侧栏滑入、Toast/拖放提示/幻灯片控制条上滑淡入、错误卡片弹出、缩略图淡入、查看器/图库切换淡入；均使用短时长缓出过渡，不阻塞输入。
 - 顶部栏：返回图库、文件名/位置/序号、缩放工具、收藏、信息面板、胶片带开关、动图播放/暂停、亮暗主题切换；桌面端右侧为自定义最小化/最大化(还原)/关闭按钮。
 - 信息面板：Arc Badge + 文件、图像（尺寸/位深/通道/透明/DPI/帧或页数）、色彩（原色/传递函数/HDR/ICC）、EXIF 拍摄信息。
 - 动画：GIF、APNG、动画 WebP 自动播放，`Space` 或按钮暂停/继续；每帧直接解码为独立 Bitmap，旧帧在 80ms 后安全释放，预算桌面 4 MP / 移动 1.5 MP。
 - 多页/多尺寸：TIFF / JBIG2 分页、ICO / CUR 多尺寸；舞台底部分页器可切页，页也会按需提升清晰度。
 - 错误处理：损坏或超限时显示错误卡片与“重试 / 下一张”，不崩溃。
 - 桌面快捷键：`←/→` 上一张/下一张，`Home/End` 首尾，`Esc` 关闭菜单/退出幻灯片/返回，`0` 适应，`1` 实际像素，`+/-` 缩放，`Space` 播放/暂停动画或幻灯片，`F` 胶片带，`I` 信息面板，`F5` 开始/退出幻灯片，`Ctrl+C` 复制图片，`Delete` 移到回收站/从列表移除，`Ctrl+O` 打开文件夹。
-- 手机/触控：双指捏合缩放（含双指平移），单指拖拽与松手惯性平移，图片适应窗口时左右滑动切换上一张/下一张，双击切换适应/100%；系统返回键在查看器/菜单中先逐级返回，在主图库界面最小化后台任务而不是反复销毁重建 Activity；桌面右键菜单提供复制、收藏、删除与幻灯片入口，手机可从查看器顶栏/图库选择条启动幻灯片；点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
+- 手机/触控：双指捏合缩放（含双指平移），单指拖拽与松手惯性平移，图片适应窗口时左右滑动切换上一张/下一张，双击切换适应/100%；系统返回键在查看器/菜单中先逐级返回，在主图库界面最小化后台任务而不是反复销毁重建 Activity；桌面右键菜单提供复制、收藏、删除与幻灯片入口，手机可从查看器顶栏或右键菜单启动幻灯片；点按缩放读数 chip 切换适应/100%；侧栏与信息面板为覆盖抽屉；安全区留白。
 
 ### 浏览器版本（WASM）
 - 通过 `AwAUI.Browser.App` 的 `BrowserAppBuilder` 启动，支持两种本地打开方式：
@@ -103,7 +105,7 @@ Picasa.AwA.slnx
 ├─ src/Picasa.AwA.Android     AwAUI.Android.App 入口（net11.0-android），NativeAOT 发布目标
 ├─ src/Picasa.AwA.Browser     AwAUI.Browser.App 入口（net10.0-browser）+ wwwroot 启动壳/字体，GitHub Pages 静态站点
 ├─ src/Picasa.AwA.iOS         iOS 工程源码（保留，不参与 CI/Release 发布）
-├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（36 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性）
+├─ tests/Picasa.AwA.Tests     xUnit：Core / Imaging / 无头 UI 集成（37 个测试，含菜单/剪贴板/删除/幻灯片/拖放/捏合/惯性/切换动画）
 ├─ tools/Picasa.AwA.Preview   无头截图（`--light` 亮色）、素材与图标生成工具
 ├─ tools/ci/                  Linux 发布打包脚本（供 Release 与 CI 共用）
 ├─ tools/browser-smoke.mjs    Browser WASM 文件夹上传与图库冒烟测试（CI 使用）
@@ -180,7 +182,7 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 - **自动触发**：推送形如 `v0.3.1` 的标签（`git tag v0.3.1 && git push origin v0.3.1`）时，自动测试并发布。
 - **手动触发**：Actions → Release → Run workflow，可填写版本号；默认只生成 workflow artifacts，勾选 `publish_release` 才创建 `v<version>` 标签的 GitHub Release。
 - **构建 Job**：
-  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 36 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
+  1. `Desktop NativeAOT (win-x64 / win-arm64)`（`windows-latest`）：安装 .NET 10 + 11；`win-x64` 运行 37 个测试并执行 `--smoke-test`；`win-arm64` 自动检测并安装 `Microsoft.VisualStudio.Component.VC.Tools.ARM64`；产出 `Picasa.AwA-<version>-win-x64-nativeaot.zip`、`Picasa.AwA-<version>-win-arm64-nativeaot.zip`。
   2. `Desktop NativeAOT (Linux linux-x64 / linux-arm64)`（`ubuntu-latest` / `ubuntu-24.04-arm`）：安装 clang、zlib 与 Xvfb 依赖，发布后以 Xvfb + `--software --smoke-test` 做启动冒烟，再由 `tools/ci/package-linux.sh` 打包 `Picasa.AwA-<version>-linux-<rid>-nativeaot.tar.gz`。
   3. `Android NativeAOT (android-arm64 / android-x64)`（`windows-latest`）：安装 .NET 10 + 11、Temurin JDK 21 与 Android workload，分别发布 `Picasa.AwA-<version>-android-<rid>-nativeaot.apk`（每个 APK 只含一个 ABI）。
   4. `Browser WebAssembly`（`ubuntu-latest`）：发布并打包 `Picasa.AwA-<version>-web-wasm.zip`。
@@ -188,10 +190,10 @@ dotnet publish src/Picasa.AwA.Browser/Picasa.AwA.Browser.csproj -c Release -o ar
 
 ### CI（`.github/workflows/ci.yml`）
 - 触发：push 到 `master` / `main`、Pull Request、手动 `workflow_dispatch`；concurrency 按分支取消旧运行。
-- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 36 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成；macOS 仅运行测试，不产出发布物）。
+- `Tests` 矩阵：`windows-latest`、`ubuntu-latest`（安装 DejaVu + 文泉驿微米黑字体）、`macos-15` 上执行 37 个 xUnit 测试（覆盖 Core / Imaging / 无头 UI 集成；macOS 仅运行测试，不产出发布物）。
 - `Desktop build (Windows/Linux)` 矩阵：4 个 RID（`win-x64` / `win-arm64` / `linux-x64` / `linux-arm64`）构建 NativeAOT；Windows `win-x64` 与 Linux 两个架构运行 `--smoke-test`，Linux 同时验证打包脚本与产物结构。
 - `Android build`：一次安装 Android workload 后依次发布 `android-arm64` 与 `android-x64` 并校验 `*-Signed.apk`。
-- `Browser WebAssembly + smoke`：发布 WASM 后通过 `tools/browser-smoke.mjs` 在真实 Chromium headless 中打开 `/Picasa.AwA/` 子路径、点击“打开文件夹”上传目录并断言图库出现 `album` 与图片条目，同时检查控制台 0 错误。
+- `Browser WebAssembly + smoke`：发布 WASM 后通过 `tools/browser-smoke.mjs` 在真实 Chromium headless 中打开 `/Picasa.AwA/` 子路径、点击“打开文件夹”上传目录，断言自动进入查看器打开首图、返回图库后出现 `album` 与图片条目，同时检查控制台 0 错误。
 - **Android 发布签名（可选 secrets）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置时使用 .NET Android 默认调试签名，APK 文件名仍为 `-Signed.apk`；Release 说明会注明签名方式。
 - 依赖 GitHub 托管 runner 上的 Android SDK/NDK；workflow 会打印 `ANDROID_HOME`、`JAVA_HOME`、已安装 NDK 列表，并显式传入 `AndroidSdkDirectory` / `JavaSdkDirectory`。
 

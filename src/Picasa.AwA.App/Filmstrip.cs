@@ -66,6 +66,15 @@ internal sealed class Filmstrip : Component
     private TimeSpan _lastFlingTick = TimeSpan.MinValue;
     private double _flingVelocity;
 
+    // Smooth scroll-to-active animation.
+    private bool _centering;
+    private IDisposable? _centerFrame;
+    private int _centerGen;
+    private double _centerFrom;
+    private double _centerTo;
+    private TimeSpan _centerStart = TimeSpan.MinValue;
+    private const double CenterSeconds = 0.19;
+
     public Filmstrip()
     {
         _paint = OnPaint;
@@ -91,6 +100,7 @@ internal sealed class Filmstrip : Component
     {
         _attached = false;
         CancelFling();
+        CancelCenter();
         try { _loadCts.Cancel(); } catch { }
         _loadCts.Dispose();
         if (_surface is not null && _dragPointer >= 0)
@@ -118,7 +128,7 @@ internal sealed class Filmstrip : Component
         }, _entries);
         UseEffect(() =>
         {
-            if (_hasLayout) CenterOnActive();
+            if (_hasLayout) CenterOnActive(animate: true);
             LoadVisible(force: true);
             InvalidateStrip();
             return (Action?)null;
@@ -150,6 +160,7 @@ internal sealed class Filmstrip : Component
     private void ResetForEntries()
     {
         CancelFling();
+        CancelCenter();
         try { _loadCts.Cancel(); } catch { }
         _loadCts.Dispose();
         _loadCts = new CancellationTokenSource();
@@ -162,7 +173,7 @@ internal sealed class Filmstrip : Component
         _downIndex = -1;
         _dragPointer = -1;
         _moved = false;
-        if (_hasLayout) CenterOnActive();
+        if (_hasLayout) CenterOnActive(animate: false);
         LoadVisible(force: true);
         InvalidateStrip();
     }
@@ -175,6 +186,7 @@ internal sealed class Filmstrip : Component
         bool changed = !_hasLayout || Math.Abs(w - _width) > 0.5 || Math.Abs(h - _height) > 0.5;
         if (!changed) return;
         CancelFling();
+        CancelCenter();
         _width = w;
         _height = h;
         bool compact = w < 640;
@@ -184,7 +196,7 @@ internal sealed class Filmstrip : Component
         _cellW = compact ? 68 : 90;
         _cellH = Math.Max(40, h - _padY * 2);
         _hasLayout = true;
-        CenterOnActive();
+        CenterOnActive(animate: false);
         LoadVisible(force: true);
         InvalidateStrip();
     }
@@ -200,16 +212,69 @@ internal sealed class Filmstrip : Component
         }
     }
 
-    private void CenterOnActive()
+    private void CenterOnActive(bool animate)
     {
         if (!_hasLayout) return;
+        double target;
         if (_activeIndex < 0 || _activeIndex >= _entries.Count)
         {
-            _scrollX = Math.Clamp(_scrollX, 0, MaxScroll);
+            target = Math.Clamp(_scrollX, 0, MaxScroll);
+        }
+        else
+        {
+            target = _padX + _activeIndex * Stride + _cellW / 2.0 - _width / 2.0;
+            target = Math.Clamp(target, 0, MaxScroll);
+        }
+        var clock = Root?.Clock;
+        if (!animate || !_attached || clock is null || Math.Abs(target - _scrollX) < 0.5)
+        {
+            CancelCenter();
+            _scrollX = target;
             return;
         }
-        double target = _padX + _activeIndex * Stride + _cellW / 2.0 - _width / 2.0;
-        _scrollX = Math.Clamp(target, 0, MaxScroll);
+        CancelCenter();
+        _centering = true;
+        _centerFrom = _scrollX;
+        _centerTo = target;
+        _centerStart = clock.Now;
+        int gen = ++_centerGen;
+        _centerFrame = clock.ScheduleFrame(() => OnCenterFrame(gen));
+    }
+
+    private void OnCenterFrame(int gen)
+    {
+        _centerFrame = null;
+        if (!_attached || !_centering || gen != _centerGen) return;
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            _scrollX = _centerTo;
+            _centering = false;
+            InvalidateStrip();
+            return;
+        }
+        double raw = Math.Clamp((clock.Now - _centerStart).TotalSeconds / CenterSeconds, 0.0, 1.0);
+        double eased = 1.0 - Math.Pow(1.0 - raw, 3.0);
+        _scrollX = _centerFrom + (_centerTo - _centerFrom) * eased;
+        LoadVisible();
+        InvalidateStrip();
+        if (raw >= 1.0)
+        {
+            _scrollX = Math.Clamp(_centerTo, 0, MaxScroll);
+            _centering = false;
+            return;
+        }
+        int nextGen = _centerGen;
+        _centerFrame = clock.ScheduleFrame(() => OnCenterFrame(nextGen));
+    }
+
+    private void CancelCenter()
+    {
+        _centering = false;
+        _centerGen++;
+        _centerFrame?.Dispose();
+        _centerFrame = null;
+        _centerStart = TimeSpan.MinValue;
     }
 
     private void ScrollTo(double x)
@@ -304,6 +369,7 @@ internal sealed class Filmstrip : Component
         }
         if ((e.Button & PointerButtons.Left) == 0 && (e.Button & PointerButtons.Middle) == 0) return;
         CancelFling();
+        CancelCenter();
         _surface.Focus();
         var rect = _surface.GetBoundingClientRect();
         _downIndex = HitTest(e.Position.X - rect.Left);
@@ -369,6 +435,7 @@ internal sealed class Filmstrip : Component
         double delta = Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY) ? e.DeltaX : e.DeltaY;
         if (delta == 0) return;
         CancelFling();
+        CancelCenter();
         ScrollTo(_scrollX + delta);
         LoadVisible();
         InvalidateStrip();
@@ -407,6 +474,7 @@ internal sealed class Filmstrip : Component
         if (velocity > 6000) velocity = 6000;
         else if (velocity < -6000) velocity = -6000;
         CancelFling();
+        CancelCenter();
         if (Root?.Clock is not { } clock) return;
         _flinging = true;
         _flingVelocity = velocity;

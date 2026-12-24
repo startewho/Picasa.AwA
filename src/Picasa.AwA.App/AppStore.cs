@@ -815,6 +815,9 @@ public sealed class AppStore
         if (index < 0 || index >= entries.Count) return Task.CompletedTask;
         if (!force && index == ActiveIndex.Peek() && Screen.Peek() == AppScreen.Viewer && Phase.Peek() is DocumentPhase.Ready or DocumentPhase.Loading)
             return Task.CompletedTask;
+        int previous = ActiveIndex.Peek();
+        if (Screen.Peek() == AppScreen.Viewer)
+            Stage.BeginSwitch(index > previous ? 1 : index < previous ? -1 : 0);
         ActiveIndex.Value = index;
         _slideshowDue = TimeSpan.MinValue;
         LoadActive();

@@ -423,6 +423,7 @@ internal static class AppStyles
             display: flex;
             position: relative;
             background-color: var(--app-bg);
+            animation: app-fade-in 160ms ease-out;
         }
 
         .sidebar {
@@ -670,6 +671,7 @@ internal static class AppStyles
             width: 100%;
             height: 100%;
             object-fit: contain;
+            animation: app-fade-in 200ms ease-out;
         }
 
         .tile-placeholder {
@@ -883,6 +885,7 @@ internal static class AppStyles
             flex-direction: column;
             background-color: var(--app-bg);
             position: relative;
+            animation: app-fade-in 160ms ease-out;
         }
 
         .viewer-main {
@@ -957,6 +960,7 @@ internal static class AppStyles
             font-weight: 550;
             white-space: nowrap;
             pointer-events: none;
+            animation: app-fade-in 160ms ease-out;
         }
 
         .stage-error-card {
@@ -976,6 +980,7 @@ internal static class AppStyles
             background-color: var(--app-sheet-bg);
             border: 1px solid var(--app-sheet-border);
             box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+            animation: app-pop-in 180ms ease-out;
         }
 
         .stage-error-icon {
@@ -1115,6 +1120,7 @@ internal static class AppStyles
             border-left: 1px solid var(--app-border);
             overflow: hidden;
             z-index: 20;
+            animation: app-info-in 190ms ease-out;
         }
 
         .info-header {
@@ -1278,6 +1284,7 @@ internal static class AppStyles
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+            animation: app-slide-up 180ms ease-out;
         }
 
         /* ------------------------------------------------ context menu / drop / slideshow */
@@ -1290,6 +1297,7 @@ internal static class AppStyles
             height: 100%;
             background-color: rgba(0, 0, 0, 0.001);
             z-index: 70;
+            animation: app-fade-in 120ms ease-out;
         }
 
         .context-menu {
@@ -1308,6 +1316,7 @@ internal static class AppStyles
             border: 1px solid var(--app-sheet-border);
             box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);
             color: var(--app-text);
+            animation: app-menu-in 160ms ease-out;
         }
 
         .ctx-item {
@@ -1398,6 +1407,7 @@ internal static class AppStyles
             justify-content: center;
             background-color: rgba(8, 11, 16, 0.58);
             pointer-events: none;
+            animation: app-fade-in 140ms ease-out;
         }
 
         .drop-card {
@@ -1412,6 +1422,7 @@ internal static class AppStyles
             gap: 8px;
             color: var(--app-text-strong);
             text-align: center;
+            animation: app-pop-in 180ms ease-out;
         }
 
         .drop-icon {
@@ -1461,6 +1472,7 @@ internal static class AppStyles
             border: 1px solid var(--app-sheet-border);
             box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
             color: var(--app-overlay-text);
+            animation: app-slide-up 200ms ease-out;
         }
 
         .slideshow-info {
@@ -1583,6 +1595,7 @@ internal static class AppStyles
 
             .sidebar.open {
                 transform: translateX(0);
+                animation: app-sidebar-in 220ms ease-out;
             }
 
             .sidebar-scrim {
@@ -1594,6 +1607,7 @@ internal static class AppStyles
                 bottom: 0;
                 background-color: rgba(0, 0, 0, 0.42);
                 z-index: 35;
+                animation: app-fade-in 180ms ease-out;
             }
 
             .library-subbar {
@@ -1732,6 +1746,32 @@ internal static class AppStyles
             .empty-state {
                 padding: 22px;
             }
+        }
+
+        /* ------------------------------------------------ motion */
+
+        @keyframes app-fade-in {
+            from { opacity: 0; }
+        }
+
+        @keyframes app-pop-in {
+            from { opacity: 0; transform: scale(0.94); }
+        }
+
+        @keyframes app-menu-in {
+            from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+        }
+
+        @keyframes app-slide-up {
+            from { opacity: 0; transform: translateY(10px); }
+        }
+
+        @keyframes app-info-in {
+            from { opacity: 0; transform: translateX(24px); }
+        }
+
+        @keyframes app-sidebar-in {
+            from { transform: translateX(-104%); }
         }
         """;
 }
