@@ -1,6 +1,6 @@
 # Picasa.AwA 看图软件设计稿 v0.3
 
-> 状态：设计已落地为可运行 MVP（Windows/Linux/macOS 桌面 NativeAOT + Android NativeAOT + iOS .NET iOS + 浏览器 WebAssembly + GitHub Pages + 全平台 CI + 响应式布局 + 自定义标题栏 + 亮/暗主题 + 低内存解码）；大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
+> 状态：设计已落地为可运行 MVP（Windows/Linux 桌面 NativeAOT + Android NativeAOT + 浏览器 WebAssembly + GitHub Pages + CI + 响应式布局 + 自定义标题栏 + 亮/暗主题 + 低内存解码）；macOS/iOS 发布已移除（源码与兼容代码保留），大图瓦片金字塔、可选原生扩展 Provider 等列入后续里程碑。  
 > 技术约束：AwAUI 纯 C# 代码优先（`AwAUIUseMarkup=false`，重写 `Component.Build()`，产品 UI 不使用 `.awaui` / XAML / HTML，Browser 头仅保留最小 WASM 启动壳）；UI 组件使用 AwA.Arc；解码以 Sdcb.SimdCodecs 为主，并保留格式扩展位；**NativeAOT 为硬性要求（桌面与 Android 均是）**；**Android 必须支持**；**布局必须响应式**。  
 > 交互与视觉参考：Google Picasa 的“图库 → 查看器 + 底部胶片带”浏览方式，用 AwA.Arc 的设计语言重新表达，不复制其素材与商标。
 
@@ -132,7 +132,9 @@
   - UI 测试 `Viewer_wheel_zoom_changes_zoom_indicator_without_errors` 与 `Large_image_loads_preview_tier_and_upgrades_detail_at_100_percent` 通过（24/24），后者新增断言：细节加载完成后缩放读数仍保持 `100%`。
 - **内存权衡**：预构建显示层级约占位图内存 1/3（6MP 预览约 +8 MB）；细节提升时直接复用旧预览位图及其层级作为低层级，不再为细节位图另外构建一套降采样位图。相比 AwAUI 在缩放过程中临时生成并缓存 mip 的内存占用基本相当，同时避免了 UI 线程卡顿与内存尖峰。
 
-### 0.14 Linux / macOS 桌面、iOS 与全平台 CI（v0.7）
+### 0.14 Linux / macOS 桌面、iOS 与全平台 CI（v0.7，macOS/iOS 发布已于 v0.8 移除）
+
+> 说明：v0.8 起已移除 macOS 与 iOS 的发布配置、打包脚本及 Release/CI 发布 job；以下保留当时的实现记录，当前发布目标见第 14 节。
 
 - **Desktop 跨平台**（`src/Picasa.AwA.Desktop`）：
   - `<ApplicationIcon>` 改为仅在 Windows 主机生效（`Condition="'$(OS)' == 'Windows_NT'"`），避免 Linux/macOS 构建处理 `.ico`；`OutputType=WinExe` 与 AwAUI 跨平台模板一致，在非 Windows 上按普通可执行文件输出。
@@ -146,9 +148,9 @@
   - `Info.plist` 配置 `CFBundleDisplayName`、Bundle ID、`LSRequiresIPhoneOS`、`UIDeviceFamily`（iPhone/iPad）、`UIApplicationSceneManifest` 的 `AwAUISceneDelegate`、横竖屏、`UIRequiredDeviceCapabilities=arm64` 与 `XSAppIconAssets=Assets.xcassets/AppIcon.appiconset`。
   - `Assets.xcassets/AppIcon.appiconset` 由 `assets/app-icon-1024.png` 缩放生成 20/29/40/58/60/76/80/87/120/152/167/180/1024 多尺寸 PNG 与 `Contents.json`；图标扁平化到品牌渐变底色上避免透明圆角。
   - Release 使用 `.NET iOS` 官方 Release AOT（Mono full AOT，iOS 平台本身的 AOT 路径；并非 CoreCLR NativeAOT）。CI 用 `EnableCodeSigning=false` 构建 `iossimulator-arm64` `.app` 做编译/资源验证，并发布未签名 `ios-arm64` 设备 `.app`；`tools/ci/package-ios.sh` 用 `ditto` 生成 `Payload/*.app` 后 `zip` 为 `Picasa.AwA-<version>-ios-arm64-unsigned.ipa`。未包含 Apple 证书/描述文件，真机安装需自行签名或侧载。
-- **Release 工作流**（`.github/workflows/release.yml`）：新增 `desktop-nativeaot-linux`（`ubuntu-latest` + `ubuntu-24.04-arm`）、`desktop-nativeaot-macos`（`macos-15` + `macos-15-intel`）、`ios`（`macos-26`）；`release` job 依赖全部 6 个构建 job，产物新增 Linux `.tar.gz`、macOS `.zip`、iOS `-unsigned.ipa`；Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟；Release 说明与下载列表同步更新。
-- **CI 工作流**（`.github/workflows/ci.yml`）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 24 个 xUnit 测试；`desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`desktop-macos`（osx-arm64/osx-x64，打包脚本 + zip 结构校验）、`android`（一次装 workload 依次构建两个 ABI APK）、`ios`（模拟器构建 + 未签名设备 IPA）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）。
-- **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`linux-x64`/`osx-arm64` 的托管编译（`NativeAot=false`）、iOS `net10.0-ios26.0` 模拟器/设备目标编译与 IPA 打包流程、`tools/browser-smoke.mjs`（Edge headless）通过；Linux/macOS 原生 NativeAOT 链接与 iOS 完整 Xcode 构建由 CI runner 验证。
+- **Release 工作流**（`.github/workflows/release.yml`，当前状态）：仅保留 `desktop-nativeaot`（Windows win-x64/win-arm64）、`desktop-nativeaot-linux`（linux-x64/linux-arm64）、`android-nativeaot`（android-arm64/android-x64）、`browser-wasm`；`desktop-nativeaot-macos` 与 `ios` job 已移除，`release` job 依赖这 4 个构建 job。Windows/Linux 桌面作业运行 `--smoke-test` 启动冒烟。
+- **CI 工作流**（`.github/workflows/ci.yml`，当前状态）：push `master`/`main`、PR、手动触发；`tests` 矩阵在 Windows/Ubuntu（安装字体）/macOS 运行全部 33 个 xUnit 测试（macOS 仅运行测试，不产出发布物）；发布相关 job 为 `desktop-windows`（win-x64/win-arm64）、`desktop-linux`（linux-x64/linux-arm64，Xvfb 冒烟 + 打包脚本）、`android`（一次装 workload 依次构建两个 ABI APK）、`browser-wasm`（发布 + `tools/browser-smoke.mjs` 使用 Playwright-core 与系统 Chrome headless 打开子路径页面、文件夹上传 `album` 并验证图库条目与控制台 0 错误）；`desktop-macos` 与 `ios` job 已移除，`tools/ci/package-macos.sh` / `package-ios.sh` 已删除。
+- **本机验证范围**：Windows 上验证了 Desktop `--software --smoke-test` 退出码 0、`tools/browser-smoke.mjs`（Edge headless）通过；Linux NativeAOT 链接与运行由 CI runner 验证；macOS/iOS 不再作为发布目标。
 
 ---
 
@@ -849,3 +851,12 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **拖放打开**：`.picasa-app` 根节点注册 `OnDragEnter/Over/Leave/Drop`，`CanAcceptDrop` 兼容桌面文件列表、`file://` URI、路径文本与浏览器格式-only 事件；`DragDropOverlay` 显示投放提示。`HandleDropCore` 同步解析本地路径（文件夹→`LoadFolderAsync`，文件→`LoadItemsAsync(..., enterFirst 单张)`），无路径 `StorageFile` 走 `CreatePickedItemAsync`；浏览器目录拖放由 `picasa-browser.js` window capture 监听 `webkitGetAsEntry` 递归遍历，`BrowserFileBridge.TakeDroppedAsync` 取回文件记录（`\u0001` 表示空目录，文件夹一律进入图库网格；普通图片文件仍由 AwAUI 拖放管线处理，单张进入查看器）。
 - **双指捏合与惯性平移（`ViewerStage` + `StageController`）**：`DrawingSurface` 挂载 `PinchGestureRecognizer` 并处理 `OnPinch`/`OnSmartMagnify`；触摸双指或平台触控板捏合（macOS/iOS/Wayland/Browser ctrl+wheel）统一进入 `StageController.Pinch`，按累计 `PinchEvent.Scale` 计算相对上一帧的倍率（AwAUI 的 `DeltaScale` 是累计缩放的加性差，多步捏合必须用累计值比例才能精确）以焦点为锚缩放，并用双指焦点位移做双指平移；多指针时取消单指拖拽会话。单指/鼠标拖拽记录 120ms 样本窗口并平滑估算速度，松手超过 140 px/s 启动帧循环惯性（时间常数 280ms、24 px/s 停止阈值、边界处对应轴速度归零、最大 6000 px/s）；新的指针/滚轮/适应/缩放/切图都会取消惯性。`SmartMagnify` 在焦点切换适应/100%。
 - **测试**：新增 `FeatureTests` 9 项（图库右键菜单 + 复制图片 + `Esc`；查看器右键复制图片/文件；非磁盘项删除推进；幻灯片推进/暂停/退出；拖放覆盖层 + 文件/文件夹加载；平台捏合 + 拖拽惯性；双指触摸识别器多步累计捏合；图库 `F5` 启动幻灯片；Unix 回收站）。总计 33 项全部通过（Windows 回收站额外手动探针验证 `SHFileOperationW` 成功）。
+
+---
+
+## 14. 发布范围调整（v0.8）：移除 macOS 与 iOS 发布
+
+- **GitHub Release**（`.github/workflows/release.yml`）：删除 `desktop-nativeaot-macos` 与 `ios` job；`release.needs` 收窄为 `[desktop-nativeaot, desktop-nativeaot-linux, android-nativeaot, browser-wasm]`；发布说明移除 macOS/iOS 下载项与提示，`files` 移除 `dist/*.ipa`。
+- **CI**（`.github/workflows/ci.yml`）：删除 `desktop-macos` 与 `ios` job；保留 Windows/Linux 桌面 NativeAOT、Android、Browser WASM 构建与冒烟，以及 Windows/Ubuntu/macOS 的共享测试矩阵（macOS 仅测试、不产出发布物）。
+- **打包脚本**：删除 `tools/ci/package-macos.sh`、`tools/ci/package-ios.sh`；保留 `tools/ci/package-linux.sh`。
+- **源码保留**：`src/Picasa.AwA.iOS` 工程与共享代码中的 macOS 兼容分支（`RecycleBin`、`TitleBarInset`、`WindowControls` 等）保留在仓库中，仅不再作为受支持的发布目标；后续如需彻底移除平台代码可再单独清理。
