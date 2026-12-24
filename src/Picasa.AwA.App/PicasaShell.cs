@@ -46,6 +46,13 @@ public sealed class PicasaShell : Component
                 try { window.Close(); } catch { }
             });
         }
+        if (PicasaApplication.SmokeTestOpenSettings)
+        {
+            Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(250), () =>
+            {
+                if (_mounted) _store.OpenSettings();
+            });
+        }
     }
 
     /// <summary>

@@ -20,6 +20,8 @@ public static class Program
         }
         if (Array.IndexOf(args, "--smoke-test") >= 0)
             PicasaApplication.SmokeTestExitDelayMs = 1200;
+        if (Array.IndexOf(args, "--smoke-settings") >= 0)
+            PicasaApplication.SmokeTestOpenSettings = true;
 
         return AwAppBuilder.Create()
             // Linux (especially GNOME/Wayland without a decoration protocol) uses our custom caption bar as CSD.

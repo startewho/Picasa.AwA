@@ -23,6 +23,9 @@ public sealed class PicasaApplication : Application
     /// <summary>CI smoke hook: when set, the desktop shell closes its window after the given delay.</summary>
     public static int? SmokeTestExitDelayMs { get; set; }
 
+    /// <summary>Smoke probe: open the standalone settings window once after startup.</summary>
+    public static bool SmokeTestOpenSettings { get; set; }
+
     public override void Initialize()
     {
         ArcControls.Register();

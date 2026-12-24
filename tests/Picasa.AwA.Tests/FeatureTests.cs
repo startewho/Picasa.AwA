@@ -119,6 +119,17 @@ public sealed class FeatureTests
         return null;
     }
 
+    private static Element? DescendantByClass(Element root, string cls)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child.HasClass(cls)) return child;
+            var found = DescendantByClass(child, cls);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
     private static AppStore StoreOf(Session s) =>
         PicasaShell.ActiveStore ?? throw new InvalidOperationException("PicasaShell store is not active");
 
@@ -500,15 +511,17 @@ public sealed class FeatureTests
             var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
             Assert.NotNull(settingsBtn);
             ClickAt(s, settingsBtn!.GetBoundingRect().Center);
-            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null && ByClass(s, "assoc-card") is not null), "settings page did not open");
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null && ByClass(s, "assoc-row") is not null), "settings page did not open");
             Assert.NotNull(ByClass(s, "settings-nav"));
-            Assert.NotNull(ByClass(s, "settings-card"));
+            Assert.NotNull(ByClass(s, "settings-filter"));
 
-            var png = All(s, e => e.HasClass("assoc-card") && e.HasClass("assoc-format-png")).FirstOrDefault();
-            Assert.NotNull(png);
-            ClickAt(s, png!.GetBoundingRect().Center);
-            Assert.True(PumpUntil(s, () => fake.Contains("png") && fake.Contains("apng") && store.IsExtensionAssociated("png")), "png format card did not associate");
-            var pngAfter = All(s, e => e.HasClass("assoc-card") && e.HasClass("assoc-format-png")).FirstOrDefault();
+            var pngRow = All(s, e => e.HasClass("assoc-row") && e.GetAttribute("data-format") == "png").FirstOrDefault();
+            Assert.NotNull(pngRow);
+            var pngSwitch = DescendantByClass(pngRow!, "assoc-switch");
+            Assert.NotNull(pngSwitch);
+            ClickAt(s, pngSwitch!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => fake.Contains("png") && fake.Contains("apng") && store.IsExtensionAssociated("png")), "png format switch did not associate");
+            var pngAfter = All(s, e => e.HasClass("assoc-row") && e.GetAttribute("data-format") == "png").FirstOrDefault();
             Assert.NotNull(pngAfter);
             Assert.True(pngAfter!.HasClass("active"));
 
@@ -529,11 +542,11 @@ public sealed class FeatureTests
             var navExternal = ByClass(s, "settings-nav-external");
             Assert.NotNull(navExternal);
             ClickAt(s, navExternal!.GetBoundingRect().Center);
-            Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "left navigation did not switch to the external apps section");
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-action-add-app") is not null), "left navigation did not switch to the external apps section");
             var navAssoc = ByClass(s, "settings-nav-associations");
             Assert.NotNull(navAssoc);
             ClickAt(s, navAssoc!.GetBoundingRect().Center);
-            Assert.True(PumpUntil(s, () => ByClass(s, "assoc-card") is not null), "left navigation did not switch back to file associations");
+            Assert.True(PumpUntil(s, () => ByClass(s, "assoc-row") is not null), "left navigation did not switch back to file associations");
 
             s.Window.TypeKey(PhysicalKey.Escape);
             Pump(s, 4);
@@ -576,7 +589,11 @@ public sealed class FeatureTests
             var navExternal = ByClass(s, "settings-nav-external");
             Assert.NotNull(navExternal);
             ClickAt(s, navExternal!.GetBoundingRect().Center);
-            Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "external apps section did not open from navigation");
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-action-add-app") is not null), "external apps section did not open from navigation");
+            var addOpen = ByClass(s, "settings-action-add-app");
+            Assert.NotNull(addOpen);
+            ClickAt(s, addOpen!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "add program dialog did not open");
 
             var nameInput = InputByClass(s, "settings-name-input");
             var pathInput = InputByClass(s, "settings-path-input");
@@ -593,12 +610,12 @@ public sealed class FeatureTests
             ClickAt(s, argsInput!.GetBoundingRect().Center);
             s.Root.Input.DispatchTextInput("--open {file}");
             Pump(s, 2);
-            var addBtn = ByClass(s, "settings-action-add-app");
-            Assert.NotNull(addBtn);
-            ClickAt(s, addBtn!.GetBoundingRect().Center);
+            var saveBtn = ByClass(s, "settings-action-save-app");
+            Assert.NotNull(saveBtn);
+            ClickAt(s, saveBtn!.GetBoundingRect().Center);
             Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Any(a => a.Name == "TestViewer" && a.ExecutablePath == "notepad.exe" && a.Arguments == "--open {file}")), "external app was not added from the settings form: " + store.ToastText.Value);
             Assert.True(store.AddExternalApp("Second", "mspaint.exe", ""));
-            Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Count == initialApps.Length + 2 && ByClass(s, "app-list") is not null), "second external app missing from list");
+            Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Count == initialApps.Length + 2 && All(s, e => e.HasClass("app-card")).Count() >= initialApps.Length + 2), "second external app missing from list");
 
             var closeBtn = ByClass(s, "settings-back-btn");
             Assert.NotNull(closeBtn);
@@ -663,10 +680,12 @@ public sealed class FeatureTests
             Assert.Equal("\"" + image + "\"", ExternalAppBridge.BuildArguments(new ExternalApp("Plain", exe), image));
             Assert.Equal("--flag \"" + image + "\"", ExternalAppBridge.BuildArguments(new ExternalApp("Flag", exe, "--flag"), image));
 
-            store2.RemoveExternalApp(0);
+            Assert.True(store2.UpdateExternalApp(0, "Edited Editor", exe, "-y {file}"));
+            store2.RemoveExternalApp(1);
             store3.ConfigureStorage(paths);
             Assert.Single(store3.ExternalApps.Peek());
-            Assert.Equal("Second Tool", store3.ExternalApps.Peek()[0].Name);
+            Assert.Equal("Edited Editor", store3.ExternalApps.Peek()[0].Name);
+            Assert.Equal("-y {file}", store3.ExternalApps.Peek()[0].Arguments);
         }
         finally
         {

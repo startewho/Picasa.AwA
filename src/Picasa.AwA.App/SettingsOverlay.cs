@@ -16,27 +16,55 @@ using ArcInput = AwA.Arc.Input;
 namespace Picasa.AwA.App;
 
 /// <summary>
-/// Full-window settings page built from AwA.Arc primitives (Card, Button, ActionButton, Input, Field, Switch,
-/// Badge, Alert, EmptyState, ScrollArea). Rendered as an overlay so opening settings from the viewer never
-/// detaches/unloads the active image.
+/// Embedded fallback shown only on hosts without multi-window support (single-view headless/browser lifetimes).
+/// On desktop the same <see cref="SettingsView"/> is hosted in a standalone <see cref="Window"/>.
 /// </summary>
 internal sealed class SettingsOverlay : Component
+{
+    protected override Node Build()
+    {
+        var store = Use<AppStore>();
+        if (!store.SettingsOpen.Value || store.SettingsInSeparateWindow.Value) return new Fragment();
+        return new Div
+        {
+            Class = "settings-overlay",
+            Children =
+            [
+                new Div
+                {
+                    Class = "settings-embedded-root",
+                    Children = [new SettingsView { Embedded = true }],
+                },
+            ],
+        };
+    }
+}
+
+/// <summary>
+/// Settings UI (left navigation + right content) built from AwA.Arc primitives.
+/// Shared between the standalone settings window and the embedded fallback.
+/// </summary>
+internal sealed class SettingsView : Component
 {
     private const string AssociationSection = "associations";
     private const string ExternalAppsSection = "external";
 
     private readonly State<string> _section = new(AssociationSection);
+    private readonly State<string> _filter = new("all");
     private readonly State<string> _name = new("");
     private readonly State<string> _path = new("");
     private readonly State<string> _args = new("");
+    private readonly State<bool> _dialogOpen = new(false);
+    private readonly State<int> _editIndex = new(-1);
     private AppStore? _store;
     private PlatformServices? _platform;
+
+    public bool Embedded { get; init; }
 
     protected override Node Build()
     {
         var store = Use<AppStore>();
         _store = store;
-        if (!store.SettingsOpen.Value) return new Fragment();
         _platform = Platform;
 
         var apps = store.ExternalApps.Value;
@@ -50,15 +78,37 @@ internal sealed class SettingsOverlay : Component
             .Count();
         int associatedCount = associated.Count(e => ContainsAssociation(associated, e));
 
-        return new Div
+        var layout = new Div
         {
-            Class = "settings-overlay",
+            Class = "settings-layout",
+            OnKeyDown = OnLayoutKeyDown,
             Children =
             [
                 BuildNavigation(store, section, apps, associationSupported, associatedCount),
                 BuildMain(store, section, apps, associated, associationSupported, associatedCount, totalExtensions),
             ],
         };
+        if (!_dialogOpen.Value) return layout;
+        return new Fragment([layout, BuildDialog(store, apps)]);
+    }
+
+    private void OnLayoutKeyDown(KeyEvent e)
+    {
+        if (e.Key != "Escape" || _store is null) return;
+        if (_dialogOpen.Peek())
+        {
+            _dialogOpen.Value = false;
+            _editIndex.Value = -1;
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+        if (Embedded)
+        {
+            _store.CloseSettings();
+            e.PreventDefault();
+            e.StopPropagation();
+        }
     }
 
     private Div BuildNavigation(
@@ -68,57 +118,30 @@ internal sealed class SettingsOverlay : Component
         bool associationSupported,
         int associatedCount)
     {
-        var items = new NodeList
+        var children = new NodeList
         {
+            new Text("偏好设置") { Class = "settings-kicker" },
             NavButton(AssociationSection, "文件关联", ArcIcons.FileImage, associationSupported ? associatedCount.ToString(CultureInfo.InvariantCulture) : "", section == AssociationSection),
             NavButton(ExternalAppsSection, "用其他软件打开", ArcIcons.ExternalLink, apps.Count > 0 ? apps.Count.ToString(CultureInfo.InvariantCulture) : "", section == ExternalAppsSection),
+            new Div { Class = "settings-nav-spacer" },
         };
-        var back = new ArcButton
+        if (Embedded)
         {
-            Variant = ButtonVariant.Ghost,
-            Size = ControlSize.Medium,
-            Class = "settings-nav-btn settings-back-btn",
-            OnClick = _ => store.CloseSettings(),
-            Children =
-            [
-                new Icon(ArcIcons.ArrowLeft) { Size = "17px" },
-                new Text("返回") { Class = "settings-nav-label" },
-            ],
-        };
-        return new Div
-        {
-            Class = "settings-nav",
-            Children =
-            [
-                new Div
-                {
-                    Class = "settings-nav-brand",
-                    Children =
-                    [
-                        new Div { Class = "settings-brand-mark", Children = [new Icon(ArcIcons.Settings) { Size = "17px" }] },
-                        new Div
-                        {
-                            Class = "settings-brand-text",
-                            Children =
-                            [
-                                new Text("设置") { Class = "settings-brand-title" },
-                                new Text("Picasa.AwA") { Class = "settings-brand-sub" },
-                            ],
-                        },
-                    ],
-                },
-                new Div { Class = "settings-nav-items", Children = items },
-                new Div
-                {
-                    Class = "settings-nav-footer",
-                    Children =
-                    [
-                        back,
-                        new Text("设置即时生效并保存在本机") { Class = "settings-nav-hint" },
-                    ],
-                },
-            ],
-        };
+            var back = new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Medium,
+                Class = "settings-nav-btn settings-back-btn",
+                OnClick = _ => store.CloseSettings(),
+                Children =
+                [
+                    new Icon(ArcIcons.ArrowLeft) { Size = "17px" },
+                    new Text("返回") { Class = "settings-nav-label" },
+                ],
+            };
+            children.Add(back);
+        }
+        return new Div { Class = "settings-nav", Children = children };
     }
 
     private ArcButton NavButton(string id, string label, SvgDocument icon, string count, bool active)
@@ -156,29 +179,21 @@ internal sealed class SettingsOverlay : Component
         int totalExtensions)
     {
         bool association = section == AssociationSection;
-        string title = association ? "文件关联" : "用其他软件打开";
-        string subtitle = association
-            ? "选择哪些图片格式使用 Picasa.AwA 打开"
-            : "配置多个外部程序，并从图片右键菜单快速调用";
-        var head = new Div
+        var head = new NodeList
         {
-            Class = "settings-main-head",
-            Children =
-            [
-                new Div
-                {
-                    Class = "settings-title-wrap",
-                    Children =
-                    [
-                        new Text(title) { Class = "settings-title" },
-                        new Text(subtitle) { Class = "settings-subtitle" },
-                    ],
-                },
-                new Div { Class = "topbar-spacer" },
-                new WindowControls(),
-            ],
+            new Text(association ? "文件关联" : "用其他软件打开") { Class = "settings-main-title" },
+            new Div { Class = "topbar-spacer" },
         };
-        head.Attributes["data-window-region"] = "caption";
+        if (association)
+        {
+            if (associationSupported)
+                head.Add(SettingsAction("默认应用设置", ArcIcons.ExternalLink, ButtonVariant.Ghost, () => store.OpenDefaultAppsSettings(), "settings-action-default-apps"));
+        }
+        else
+        {
+            head.Add(SettingsAction("添加程序", ArcIcons.Plus, ButtonVariant.Primary, () => OpenDialog(store, -1), "settings-action-add-app"));
+        }
+        var mainHead = new Div { Class = "settings-main-head", Children = head };
         Node content = association
             ? BuildAssociationsSection(store, associated, associationSupported, associatedCount, totalExtensions)
             : BuildExternalAppsSection(store, apps);
@@ -187,7 +202,7 @@ internal sealed class SettingsOverlay : Component
             Class = "settings-main",
             Children =
             [
-                head,
+                mainHead,
                 new ScrollArea
                 {
                     Class = "settings-scroll-area",
@@ -199,7 +214,7 @@ internal sealed class SettingsOverlay : Component
         };
     }
 
-    private static Node BuildAssociationsSection(
+    private Node BuildAssociationsSection(
         AppStore store,
         IReadOnlyList<string> associated,
         bool supported,
@@ -217,14 +232,60 @@ internal sealed class SettingsOverlay : Component
                     {
                         Class = "settings-empty",
                         Icon = ArcIcons.FileImage,
-                        Title = "文件关联仅支持 Windows 桌面版",
-                        Description = "当前系统请在系统设置中手动将图片默认打开方式配置为 Picasa.AwA。",
+                        Title = "仅 Windows 支持文件关联",
                     },
                 ],
             };
         }
 
-        var cards = new NodeList();
+        int percent = totalExtensions > 0 ? (int)Math.Round(associatedCount * 100.0 / totalExtensions) : 0;
+        var summary = new Card
+        {
+            Class = "assoc-summary",
+            Children =
+            [
+                new ProgressRing
+                {
+                    Class = "assoc-ring",
+                    Value = associatedCount,
+                    Maximum = Math.Max(1, totalExtensions),
+                    IsValueVisible = true,
+                    ValueFormatter = v => totalExtensions > 0 ? $"{(int)Math.Round(v * 100.0 / totalExtensions)}%" : "0%",
+                    Size = 58f,
+                    StrokeWidth = 5f,
+                    Tone = ProgressRingTone.Accent,
+                },
+                new Div
+                {
+                    Class = "assoc-summary-title",
+                    Children =
+                    [
+                        new Text("已关联") { Class = "assoc-summary-label" },
+                        new Text(associatedCount.ToString(CultureInfo.InvariantCulture)) { Class = "assoc-summary-count" },
+                        new Text($"/ {totalExtensions} 个扩展名") { Class = "assoc-summary-label" },
+                    ],
+                },
+                new Div { Class = "topbar-spacer" },
+                SettingsAction("取消全部", ArcIcons.X, ButtonVariant.Secondary, () => store.SetAllFileAssociations(false), "settings-action-assoc-clear"),
+                SettingsAction("全部关联", ArcIcons.Check, ButtonVariant.Primary, () => store.SetAllFileAssociations(true), "settings-action-assoc-all"),
+            ],
+        };
+
+        var filter = new SegmentedControl
+        {
+            Class = "settings-filter",
+            Options =
+            [
+                new SegmentedOption("all", "全部", null!, true),
+                new SegmentedOption("on", "已关联", null!, true),
+                new SegmentedOption("off", "未关联", null!, true),
+            ],
+            Value = _filter.Value,
+            OnValueChange = value => _filter.Value = value,
+            Size = ControlSize.Small,
+        };
+
+        var rows = new NodeList();
         foreach (var format in FormatCatalog.Formats)
         {
             string[] exts = NormalizeExtensions(format.Extensions);
@@ -233,283 +294,268 @@ internal sealed class SettingsOverlay : Component
             foreach (string ext in exts)
                 if (ContainsAssociation(associated, ext)) on++;
             bool all = on == exts.Length;
-            bool partial = on > 0 && !all;
+            bool any = on > 0;
+            string filterMode = _filter.Value;
+            if (filterMode == "on" && !any) continue;
+            if (filterMode == "off" && any) continue;
             string[] captured = exts;
             string formatName = format.Name;
-            bool active = all;
-            var card = new Card
+            var row = new Div
             {
-                Interactive = true,
-                OnClick = _ => store.ToggleFormatAssociation(formatName, captured),
-                Class = "assoc-card assoc-format-" + format.Id + (all ? " active" : "") + (partial ? " partial" : ""),
+                Class = "assoc-row" + (all ? " active" : ""),
                 Children =
                 [
-                    new Div { Class = "assoc-badge", Children = [new Icon(ArcIcons.FileImage) { Size = "18px" }] },
                     new Div
                     {
-                        Class = "assoc-main",
+                        Class = "assoc-tile fmt-" + format.Id,
+                        Children = [new Text(exts[0].ToUpperInvariant()) { Class = "assoc-tile-text" }],
+                    },
+                    new Div
+                    {
+                        Class = "assoc-row-main",
                         Children =
                         [
                             new Text(formatName) { Class = "assoc-name" },
-                            new Text(string.Join("  ", captured.Select(e => "." + e))) { Class = "assoc-exts" },
+                            new Text(string.Join("  ", exts.Select(e => "." + e))) { Class = "assoc-exts" },
                         ],
                     },
-                    new Div
+                    new Switch
                     {
-                        Class = "assoc-side",
-                        Children =
-                        [
-                            new Badge
-                            {
-                                Variant = active ? BadgeVariant.Accent : partial ? BadgeVariant.Warning : BadgeVariant.Outline,
-                                Children = [active ? "已关联" : partial ? "部分" : "未关联"],
-                            },
-                            new Switch { Checked = all, Class = "assoc-switch" },
-                        ],
+                        Class = "assoc-switch",
+                        Checked = all,
+                        OnCheckedChange = value => store.SetFormatAssociation(formatName, captured, value),
                     },
                 ],
             };
-            cards.Add(card);
+            row.Attributes["data-format"] = format.Id;
+            rows.Add(row);
         }
 
-        return new Div
+        var sectionChildren = new NodeList { summary, filter };
+        if (rows.Count > 0)
         {
-            Class = "settings-section",
-            Children =
-            [
-                new Card
-                {
-                    Class = "settings-card",
-                    Children =
-                    [
-                        new CardHeader
-                        {
-                            Children =
-                            [
-                                new CardTitle { Children = [new Text("文件打开关联")] },
-                                new CardDescription { Children = [new Text("写入当前用户注册表，无需管理员权限；点击格式卡片即可切换关联。")] },
-                            ],
-                        },
-                        new CardContent
-                        {
-                            Children =
-                            [
-                                new Div
-                                {
-                                    Class = "settings-summary-row",
-                                    Children =
-                                    [
-                                        new Badge
-                                        {
-                                            Variant = BadgeVariant.Accent,
-                                            Children = [$"已关联 {associatedCount} / {totalExtensions} 种扩展名"],
-                                        },
-                                        new Div { Class = "topbar-spacer" },
-                                        SettingsAction("全部关联", ArcIcons.Check, ButtonVariant.Primary, () => store.SetAllFileAssociations(true), "settings-action-assoc-all"),
-                                        SettingsAction("取消全部", ArcIcons.X, ButtonVariant.Secondary, () => store.SetAllFileAssociations(false), "settings-action-assoc-clear"),
-                                        SettingsAction("系统默认应用", ArcIcons.ExternalLink, ButtonVariant.Ghost, () => store.OpenDefaultAppsSettings(), "settings-action-default-apps"),
-                                    ],
-                                },
-                                new Div { Class = "assoc-grid", Children = cards },
-                            ],
-                        },
-                    ],
-                },
-                new Alert
-                {
-                    Class = "settings-alert",
-                    Tone = AlertTone.Warning,
-                    Icon = ArcIcons.Info,
-                    Title = "关于 Windows 默认应用",
-                    Description = "Windows 10/11 可能由“设置 → 默认应用”中的用户选择覆盖本机关联；若双击图片仍由其他程序打开，请点“系统默认应用”确认。",
-                },
-            ],
-        };
-    }
-
-    private Node BuildExternalAppsSection(AppStore store, IReadOnlyList<ExternalApp> apps)
-    {
-        var addCard = new Card
-        {
-            Class = "settings-card",
-            Children =
-            [
-                new CardHeader
-                {
-                    Children =
-                    [
-                        new CardTitle { Children = [new Text("添加外部程序")] },
-                        new CardDescription { Children = [new Text("配置常用图片软件（如 Photoshop、GIMP、VS Code）；添加后按名称出现在图片右键菜单中。")] },
-                    ],
-                },
-                new CardContent
-                {
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "settings-form-fields",
-                            Children =
-                            [
-                                new Field
-                                {
-                                    Label = "名称",
-                                    Children = [ArcInput(_name, "例如 Photoshop", "settings-name-input")],
-                                },
-                                new Field
-                                {
-                                    Label = "程序",
-                                    Children =
-                                    [
-                                        new Div
-                                        {
-                                            Class = "settings-path-row",
-                                            Children =
-                                            [
-                                                ArcInput(_path, "程序路径，例如 C:\\Program Files\\...\\app.exe", "settings-path-input"),
-                                                new ArcButton
-                                                {
-                                                    Variant = ButtonVariant.Secondary,
-                                                    Size = ControlSize.Medium,
-                                                    Class = "settings-browse-btn",
-                                                    OnClick = e => { _ = BrowseExecutableAsync(); },
-                                                    Children =
-                                                    [
-                                                        new Icon(ArcIcons.FolderOpen) { Size = "15px" },
-                                                        new Text("浏览…"),
-                                                    ],
-                                                },
-                                            ],
-                                        },
-                                    ],
-                                },
-                                new Field
-                                {
-                                    Label = "参数",
-                                    Description = "可选，例如 --new-window {file}；{file} 会替换为带引号的图片路径，留空或未包含占位符时自动在末尾追加图片路径。",
-                                    Children = [ArcInput(_args, "可选，例如 --new-window {file}", "settings-args-input")],
-                                },
-                            ],
-                        },
-                    ],
-                },
-                new CardFooter
-                {
-                    Children =
-                    [
-                        SettingsAction("添加外部程序", ArcIcons.Plus, ButtonVariant.Primary, () =>
-                        {
-                            if (store.AddExternalApp(_name.Value, _path.Value, _args.Value))
-                            {
-                                _name.Value = "";
-                                _path.Value = "";
-                                _args.Value = "";
-                            }
-                        }, "settings-action-add-app"),
-                    ],
-                },
-            ],
-        };
-
-        var listChildren = new NodeList
-        {
-            new CardHeader
+            sectionChildren.Add(new Card
             {
-                Children =
-                [
-                    new CardTitle { Children = [new Text($"已配置的外部程序（{apps.Count}）")] },
-                    new CardDescription { Children = [new Text("右键点击图片或查看器画面，选择对应程序即可打开当前图片。")] },
-                ],
-            },
-        };
-        if (apps.Count == 0)
-        {
-            listChildren.Add(new CardContent
-            {
-                Children =
-                [
-                    new EmptyState
-                    {
-                        Class = "settings-app-empty",
-                        Icon = ArcIcons.ExternalLink,
-                        Title = "尚未配置外部程序",
-                        Description = "添加后会显示在图片右键菜单中；未配置时右键菜单会提供“用其他软件打开…”入口直达本页。",
-                    },
-                ],
+                Class = "assoc-list",
+                Children = [new Div { Class = "assoc-rows", Children = rows }],
             });
         }
         else
         {
-            var rows = new NodeList();
-            for (int i = 0; i < apps.Count; i++)
+            sectionChildren.Add(new EmptyState
             {
-                var app = apps[i];
-                int index = i;
-                string detail = app.ExecutablePath;
-                if (!string.IsNullOrWhiteSpace(app.Arguments)) detail += "    " + app.Arguments;
-                var remove = new ArcButton
+                Class = "settings-empty",
+                Icon = ArcIcons.FileImage,
+                Title = _filter.Value == "on" ? "没有已关联的格式" : "没有未关联的格式",
+            });
+        }
+        return new Div { Class = "settings-section", Children = sectionChildren };
+    }
+
+    private Node BuildExternalAppsSection(AppStore store, IReadOnlyList<ExternalApp> apps)
+    {
+        if (apps.Count == 0)
+        {
+            return new Div
+            {
+                Class = "settings-section",
+                Children =
+                [
+                    new EmptyState
+                    {
+                        Class = "settings-empty",
+                        Icon = ArcIcons.ExternalLink,
+                        Title = "还没有配置程序",
+                        ActionLabel = "添加程序",
+                        OnAction = () => OpenDialog(store, -1),
+                    },
+                ],
+            };
+        }
+
+        var cards = new NodeList();
+        for (int i = 0; i < apps.Count; i++)
+        {
+            var app = apps[i];
+            int index = i;
+            var appMain = new Div
+            {
+                Class = "app-main",
+                Children =
+                [
+                    new Text(app.Name) { Class = "app-name" },
+                    new Text(app.ExecutablePath) { Class = "app-path" },
+                ],
+            };
+            if (!string.IsNullOrWhiteSpace(app.Arguments))
+            {
+                appMain.Children.Add(new Div
                 {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    Class = "settings-remove-btn",
-                    OnClick = _ => store.RemoveExternalApp(index),
-                    Children = [new Icon(ArcIcons.Trash2) { Size = "16px" }],
-                };
-                rows.Add(new Card
-                {
-                    Class = "app-row-card",
+                    Class = "arg-chip",
                     Children =
                     [
-                        new Div { Class = "app-icon", Children = [new Icon(ArcIcons.ExternalLink) { Size = "16px" }] },
-                        new Div
-                        {
-                            Class = "app-main",
-                            Children =
-                            [
-                                new Text(app.Name) { Class = "app-name" },
-                                new Text(detail) { Class = "app-path" },
-                            ],
-                        },
-                        remove,
+                        new Text("参数：") { Class = "arg-chip-label" },
+                        new Text(app.Arguments) { Class = "arg-chip-value" },
                     ],
                 });
             }
-            listChildren.Add(new CardContent { Children = [new Div { Class = "app-list", Children = rows }] });
+            var cardChildren = new NodeList
+            {
+                new Div
+                {
+                    Class = "app-icon" + (index % 2 == 1 ? " alt" : ""),
+                    Children = [new Icon(ArcIcons.ExternalLink) { Size = "18px" }],
+                },
+                appMain,
+            };
+            cardChildren.Add(new Div
+            {
+                Class = "app-actions",
+                Children =
+                [
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        Class = "settings-icon-btn settings-edit-app",
+                        OnClick = _ => OpenDialog(store, index),
+                        Children = [new Icon(ArcIcons.Pencil) { Size = "16px" }],
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        Class = "settings-icon-btn settings-delete-app",
+                        OnClick = _ => store.RemoveExternalApp(index),
+                        Children = [new Icon(ArcIcons.Trash2) { Size = "16px" }],
+                    },
+                ],
+            });
+            cards.Add(new Card { Class = "app-card", Children = cardChildren });
         }
         return new Div
         {
             Class = "settings-section",
+            Children = [new Div { Class = "apps-list", Children = cards }],
+        };
+    }
+
+    private Node BuildDialog(AppStore store, IReadOnlyList<ExternalApp> apps)
+    {
+        int editIndex = _editIndex.Value;
+        bool editing = editIndex >= 0 && editIndex < apps.Count;
+        var save = new ActionButton
+        {
+            Label = "保存",
+            Variant = ButtonVariant.Primary,
+            Size = ControlSize.Small,
+            Class = "settings-action-save-app",
+            OnAction = () =>
+            {
+                bool ok = editing
+                    ? store.UpdateExternalApp(editIndex, _name.Value, _path.Value, _args.Value)
+                    : store.AddExternalApp(_name.Value, _path.Value, _args.Value);
+                if (!ok) return;
+                _dialogOpen.Value = false;
+                _editIndex.Value = -1;
+            },
+        };
+        var cancel = new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            Class = "settings-dialog-cancel",
+            OnClick = _ =>
+            {
+                _dialogOpen.Value = false;
+                _editIndex.Value = -1;
+            },
+            Children = [new Text("取消")],
+        };
+        var dialog = new Card
+        {
+            Class = "settings-dialog",
             Children =
             [
-                addCard,
-                new Card { Class = "settings-card", Children = listChildren },
-                new Alert
+                new Div
                 {
-                    Class = "settings-alert",
-                    Tone = AlertTone.Neutral,
-                    Icon = ArcIcons.Info,
-                    Title = "提示",
-                    Description = "仅桌面版支持调用外部程序；参数模板中的 {file} 会替换为带引号的图片路径，模板不含 {file} 时图片路径自动追加在参数末尾。",
+                    Class = "settings-dialog-head",
+                    Children =
+                    [
+                        new Div { Class = "settings-dialog-icon", Children = [new Icon(ArcIcons.ExternalLink) { Size = "18px" }] },
+                        new Text(editing ? "编辑外部程序" : "添加外部程序") { Class = "settings-dialog-title" },
+                    ],
+                },
+                new Div
+                {
+                    Class = "settings-dialog-body",
+                    Children =
+                    [
+                        new Field
+                        {
+                            Label = "名称",
+                            Children = [InputField(_name, "名称", "settings-name-input")],
+                        },
+                        new Field
+                        {
+                            Label = "程序路径",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "settings-path-row",
+                                    Children =
+                                    [
+                                        InputField(_path, "程序路径", "settings-path-input"),
+                                        new ArcButton
+                                        {
+                                            Variant = ButtonVariant.Secondary,
+                                            Size = ControlSize.Medium,
+                                            Class = "settings-browse-btn",
+                                            OnClick = e => { _ = BrowseExecutableAsync(); },
+                                            Children =
+                                            [
+                                                new Icon(ArcIcons.FolderOpen) { Size = "15px" },
+                                                new Text("浏览…"),
+                                            ],
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                        new Field
+                        {
+                            Label = "启动参数",
+                            Description = "使用 {file} 表示图片路径",
+                            Children = [InputField(_args, "可选，例如 --new-window {file}", "settings-args-input")],
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "settings-dialog-foot",
+                    Children = [cancel, save],
                 },
             ],
         };
-    }
-
-    private static ActionButton SettingsAction(string label, SvgDocument icon, ButtonVariant variant, Action action, string extraClass)
-    {
-        var button = new ActionButton
+        return new Div
         {
-            Label = label,
-            Icon = icon,
-            Variant = variant,
-            Size = ControlSize.Small,
-            Class = extraClass,
-            OnAction = action,
+            Class = "settings-dialog-scrim",
+            Children = [dialog],
         };
-        return button;
     }
 
-    private static Node ArcInput(State<string> state, string placeholder, string extraClass) => new ArcInput
+    private static ActionButton SettingsAction(string label, SvgDocument icon, ButtonVariant variant, Action action, string extraClass) => new()
+    {
+        Label = label,
+        Icon = icon,
+        Variant = variant,
+        Size = ControlSize.Small,
+        Class = extraClass,
+        OnAction = action,
+    };
+
+    private static Node InputField(State<string> state, string placeholder, string extraClass) => new ArcInput
     {
         Class = extraClass,
         Value = state.Value,
@@ -518,6 +564,26 @@ internal sealed class SettingsOverlay : Component
         Size = ControlSize.Medium,
         OnInput = e => state.Value = e.Value,
     };
+
+    private void OpenDialog(AppStore store, int index)
+    {
+        if (index >= 0 && index < store.ExternalApps.Peek().Count)
+        {
+            var app = store.ExternalApps.Peek()[index];
+            _editIndex.Value = index;
+            _name.Value = app.Name;
+            _path.Value = app.ExecutablePath;
+            _args.Value = app.Arguments;
+        }
+        else
+        {
+            _editIndex.Value = -1;
+            _name.Value = "";
+            _path.Value = "";
+            _args.Value = "";
+        }
+        _dialogOpen.Value = true;
+    }
 
     private static string[] NormalizeExtensions(IReadOnlyList<string> extensions)
     {

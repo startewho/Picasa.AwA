@@ -64,8 +64,10 @@ public sealed class AppStore
 
     // ---- settings (Windows file associations + external "open with" apps)
     public State<bool> SettingsOpen { get; } = new(false);
+    public State<bool> SettingsInSeparateWindow { get; } = new(false);
     public State<IReadOnlyList<ExternalApp>> ExternalApps { get; } = new(Array.Empty<ExternalApp>());
     public State<IReadOnlyList<string>> AssociatedExtensions { get; } = new(Array.Empty<string>());
+    public event Action? SettingsCloseRequested;
 
     // ---- library view state
     public State<string> SearchQuery { get; } = new("");
@@ -655,11 +657,20 @@ public sealed class AppStore
     {
         CloseContextMenu();
         RefreshFileAssociations();
+        bool separate = SettingsWindowService.TryOpen(this);
+        SettingsInSeparateWindow.Value = separate;
         SettingsOpen.Value = true;
     }
 
     public void CloseSettings()
     {
+        if (SettingsOpen.Peek()) SettingsOpen.Value = false;
+        SettingsCloseRequested?.Invoke();
+    }
+
+    public void NotifySettingsClosed()
+    {
+        SettingsInSeparateWindow.Value = false;
         if (SettingsOpen.Peek()) SettingsOpen.Value = false;
     }
 
@@ -718,19 +729,24 @@ public sealed class AppStore
 
     public void ToggleFormatAssociation(string formatName, IReadOnlyList<string> extensions)
     {
-        if (!FileAssociationBridge.IsSupported)
-        {
-            Toast("文件关联仅支持 Windows 桌面版");
-            return;
-        }
-        if (extensions.Count == 0) return;
         bool allOn = true;
         foreach (string raw in extensions)
         {
             string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
             if (ext.Length == 0 || !IsExtensionAssociated(ext)) { allOn = false; break; }
         }
-        bool target = !allOn;
+        SetFormatAssociation(formatName, extensions, !allOn);
+    }
+
+    public void SetFormatAssociation(string formatName, IReadOnlyList<string> extensions, bool associate)
+    {
+        if (!FileAssociationBridge.IsSupported)
+        {
+            Toast("文件关联仅支持 Windows 桌面版");
+            return;
+        }
+        if (extensions.Count == 0) return;
+        bool target = associate;
         int failures = 0;
         string? firstError = null;
         int changed = 0;
@@ -810,6 +826,36 @@ public sealed class AppStore
         ExternalApps.Value = list.ToArray();
         SaveLists();
         Toast($"已添加外部程序：{Short(appName, 30)}");
+        return true;
+    }
+
+    public bool UpdateExternalApp(int index, string? name, string? executable, string? arguments)
+    {
+        var list = new List<ExternalApp>(ExternalApps.Peek());
+        if (index < 0 || index >= list.Count) return false;
+        string exe = (executable ?? "").Trim().Trim('"');
+        if (exe.Length == 0)
+        {
+            Toast("请填写外部程序路径");
+            return false;
+        }
+        try { exe = Environment.ExpandEnvironmentVariables(exe); }
+        catch { }
+        if ((Path.IsPathRooted(exe) || exe.Contains('/') || exe.Contains('\\')) && !File.Exists(exe))
+        {
+            Toast("找不到外部程序：" + Short(exe, 60));
+            return false;
+        }
+        string appName = (name ?? "").Trim();
+        if (appName.Length == 0)
+        {
+            try { appName = Path.GetFileNameWithoutExtension(exe); } catch { appName = ""; }
+        }
+        if (appName.Length == 0) appName = "外部程序";
+        list[index] = new ExternalApp(appName, exe, (arguments ?? "").Trim());
+        ExternalApps.Value = list.ToArray();
+        SaveLists();
+        Toast($"已更新外部程序：{Short(appName, 30)}");
         return true;
     }
 

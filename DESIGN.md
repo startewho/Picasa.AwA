@@ -900,3 +900,16 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **右键菜单“用 … 打开”**：`ContextMenuOverlay` 对含本地 `FilePath` 的图片项（图库缩略图、胶片带、查看器舞台/背景使用当前项）追加外部程序分组：每个已配置程序生成 `用 <Name> 打开` 菜单项（`data-action="open-with-i"`），点击调用 `AppStore.OpenWithExternalApp`；未配置任何程序时显示 `用其他软件打开…` 菜单项，点击直达设置页。无本地路径的项（浏览器/SAF 无路径项）不显示该分组。
 - **安全启动外部程序**：`ExternalAppBridge.Launch`（测试可替换 `LaunchOverride`）仅在桌面平台调用 `Process.Start`（`UseShellExecute=true`），检查图片文件存在与程序路径；`BuildArguments` 将模板中的 `{file}`（大小写不敏感）替换为带引号图片路径，若占位符本身被双引号包裹则去掉外层引号避免双重引用；模板不含 `{file}` 时在末尾追加带引号路径；未配置参数时仅传入带引号图片路径；`%VAR%` 环境变量在启动前展开。`LaunchOverride` 及 `TempSettingsAppPaths` 使无头测试无需真实启动进程或读写真实配置目录。
 - **测试**：新增 3 项（设置页文件关联单格式/全部/取消/打开默认应用设置桥接与 Esc 关闭；设置页表单添加外部程序、列表显示多个程序、右键菜单逐项点击并断言传入图片路径；外部程序配置在独立临时 `AppPaths` 下持久化/重载/删除及参数模板引号测试），总计 43 项通过。
+
+---
+
+## 19. v0.14 独立设置窗口、简洁列表式 UI 与细滚动条
+
+- **独立窗口**：新增 `SettingsWindowService`，桌面生命周期（`DesktopApplicationLifetime` / `DesktopWindowManager`）下通过 `WindowManager.OpenOrActivate("picasa-awa-settings", factory, mainWindow)` 打开归属主窗口的非模态单实例 `Window`（`Decorations=ExtendClientArea`、`CornerPreference=Round`、`ShowInTaskbar=false`、默认 1060×748、最小 760×560、同步主题与 `AppIcon`）；再次点击齿轮会激活并前置已打开窗口，关闭设置窗口时通过 `Window.Closed`/`SettingsWindowRoot.OnUnmount` 调用 `AppStore.NotifySettingsClosed()`。`SettingsWindowRoot` 覆盖 `GlobalStyleSheet = AppStyles.Css`、调用 `ArcTheme.Attach` 并在 `Provide(_store, ...)` 下挂载 `SettingsTitleBar`（自定义可拖动标题栏 + `WindowControls`）与 `SettingsView`。`AppStore.OpenSettings` 优先走独立窗口，`SettingsInSeparateWindow` 标记避免主窗口渲染嵌入层；不支持多窗口的宿主（单视图无头/浏览器）才降级到 `SettingsOverlay` + `SettingsView { Embedded = true }`（测试沿用此路径）。新增 `--smoke-settings` 桌面参数用于验证独立窗口创建（`SettingsWindowService` 在本机 smoke 中已确认 `opened=true shown=true host=true`）。
+- **UI 从头重做（Arc 组件）**：删除旧的双列圆角卡片网格与长说明文案，按审核设计稿重做：
+  - 左侧 `.settings-nav`：小标题“偏好设置” + 两个 Arc `Button` 导航项（`Secondary/Ghost` 变体、图标、Arc `Badge` 计数）；不再显示含义重复的说明与页脚版本信息。
+  - 右侧 `.settings-main`：单行标题（文件关联 / 用其他软件打开）+ 右上角 Arc `ActionButton`（默认应用设置 / 添加程序）；内容区 Arc `ScrollArea`。
+  - 文件关联：Arc `ProgressRing`（`Value=已关联扩展名数`, `Maximum=35`, 百分比格式化）汇总卡 + “取消全部/全部关联” Arc `ActionButton`；Arc `SegmentedControl`（全部/已关联/未关联）调用本地 `_filter`；单一 Arc `Card` 列表内每行格式色块、格式名、扩展名与 Arc `Switch`（受控 `Checked`，`OnCheckedChange` 调用新的 `AppStore.SetFormatAssociation(formatName, extensions, associate)`；不再显示行内“已关联/未关联”文字）；移除 Windows 警告横幅与页脚统计，仅保留标题右侧“默认应用设置”入口与 Arc `EmptyState` 降级提示。
+  - 外部程序：单列 Arc `Card` 列表（彩色图标块、名称、路径、参数 chip、编辑/删除图标 `Button`）；空列表用 Arc `EmptyState`；添加/编辑使用窗口内 `Card` 弹窗（Arc `Field` + `Input` + “浏览…” `Button` + `ActionButton` 保存，`AppStore.UpdateExternalApp` 更新现有配置），取消/保存后关闭弹窗。
+- **细滚动条**：`AppStyles` 新增 `--app-scroll-thumb`（暗色 `rgba(255,255,255,.18)`，亮色 `rgba(15,23,42,.22)`），对 `.grid-scroll`、`.info-scroll`、`.sidebar`、`.context-menu`、`.settings-nav`、`.settings-scroll-area` 统一设置 `scrollbar-width: thin; scrollbar-color: var(--app-scroll-thumb) transparent;`，将 Windows 经典滚动条从默认 12px 灰色轨道缩为 8px 透明轨道 + 6px 圆角细滑块；设计稿同步显示 3px 细滚动指示。
+- **验证**：43 个 xUnit 测试通过；Desktop Debug 与 Windows NativeAOT 独立设置窗口 `--software --smoke-test --smoke-settings` 退出码 0（`opened=true shown=true host=true`）；Browser WASM 发布 + `browser-smoke.mjs` 通过；Android Debug 构建通过。
