@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -51,9 +52,9 @@ internal sealed class WindowControls : Component
             Class = "window-controls",
             Children =
             [
-                CaptionButton(ArcIcons.Minus, "最小化", "minimize", () => (HostWindow ?? _window)?.Minimize()),
-                CaptionButton(max ? ArcIcons.Copy : ArcIcons.Square, max ? "还原" : "最大化", "maximize", () => (HostWindow ?? _window)?.ToggleMaximize()),
-                CaptionButton(ArcIcons.X, "关闭", "close", () => (HostWindow ?? _window)?.Close()),
+                CaptionButton(ArcIcons.Minus, this.T("window.minimize"), "minimize", () => (HostWindow ?? _window)?.Minimize()),
+                CaptionButton(max ? ArcIcons.Copy : ArcIcons.Square, max ? this.T("window.restore") : this.T("window.maximize"), "maximize", () => (HostWindow ?? _window)?.ToggleMaximize()),
+                CaptionButton(ArcIcons.X, this.T("window.close"), "close", () => (HostWindow ?? _window)?.Close()),
             ],
         };
     }

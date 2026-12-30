@@ -931,6 +931,97 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Localization_catalogs_support_chinese_and_english_and_culture_fallback()
+    {
+        using var zh = AppLocalization.CreateManager(AppLocalization.Chinese);
+        using var en = AppLocalization.CreateManager(AppLocalization.English);
+        Assert.Equal("设置", zh.T("common.settings"));
+        Assert.Equal("Settings", en.T("common.settings"));
+        Assert.Equal("“cat” 的搜索结果", zh.T("library.subbar.searchHeading", ("query", "cat")));
+        Assert.Equal("Search results for “cat”", en.T("library.subbar.searchHeading", ("query", "cat")));
+        Assert.Equal("1 photo", en.Plural("library.grid.photoCount", 1));
+        Assert.Equal("2 photos", en.Plural("library.grid.photoCount", 2));
+        Assert.Equal("1 张", zh.Plural("library.grid.photoCount", 1));
+        Assert.Equal("1.50 KB (1,536 bytes)", en.T("info.file.sizeValue", ("0", "1.50 KB"), ("1", "1,536")));
+        Assert.Contains("zh-CN", zh.GetAvailableCultures().Select(c => c.Name));
+        Assert.Contains("en", en.GetAvailableCultures().Select(c => c.Name));
+    }
+
+    [Fact]
+    public void Language_switching_persists_and_updates_store_strings()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "language-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        Reactive.CurrentThreadDispatcher = null;
+        var store1 = new AppStore();
+        var store2 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(Path.Combine(root, "appdata"));
+            store1.ConfigureStorage(paths);
+            Assert.Equal("zh-CN", store1.Language.Peek());
+            Assert.Equal("设置", store1.Localization.T("common.settings"));
+            Assert.Equal("按日期", store1.SortLabel(FolderSort.DateNewest));
+
+            store1.SetLanguage("English");
+            Assert.Equal("en", store1.Language.Peek());
+            Assert.Equal("Settings", store1.Localization.T("common.settings"));
+            Assert.Equal("By date", store1.SortLabel(FolderSort.DateNewest));
+
+            store2.ConfigureStorage(paths);
+            Assert.Equal("en", store2.Language.Peek());
+            Assert.Equal("Settings", store2.Localization.T("common.settings"));
+            store2.SetLanguage(AppLocalization.Chinese);
+            Assert.Equal("设置", store2.Localization.T("common.settings"));
+            Assert.Equal("按日期", store2.SortLabel(FolderSort.DateNewest));
+        }
+        finally
+        {
+            store1.Shutdown();
+            store2.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Language_switch_reactively_updates_library_and_settings_ui()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+        var store = StoreOf(s);
+        string previous = store.Language.Peek();
+        try
+        {
+            store.SetLanguage(AppLocalization.Chinese);
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("照片查看器") && s.Root.RootElement.TextContent.Contains("按日期")), "Chinese library UI not shown");
+            store.SetLanguage(AppLocalization.English);
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("Photo viewer")
+                && s.Root.RootElement.TextContent.Contains("By date")
+                && s.Root.RootElement.TextContent.Contains("Thumbnails")), "English library UI did not update reactively");
+            Assert.NotNull(All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "Settings").FirstOrDefault());
+
+            store.OpenSettings();
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings did not open");
+            var navGeneral = ByClass(s, "settings-nav-general");
+            Assert.NotNull(navGeneral);
+            ClickAt(s, navGeneral!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-language") is not null && s.Root.RootElement.TextContent.Contains("Display language")), "language control did not render in English");
+            store.SetLanguage(AppLocalization.Chinese);
+            Assert.True(PumpUntil(s, () => ByClass(s, "settings-language") is not null && s.Root.RootElement.TextContent.Contains("界面语言")), "language control did not update back to Chinese");
+        }
+        finally
+        {
+            store.SetLanguage(previous);
+        }
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Window_icon_assets_decode_at_runtime_sizes()
     {
         using (var large = AppIcon.CreateWindowBitmap(256))

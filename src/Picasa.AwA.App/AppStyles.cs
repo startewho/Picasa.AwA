@@ -2271,7 +2271,8 @@ internal static class AppStyles
             gap: 13px;
         }
 
-        .settings-preview-cap {
+        .settings-preview-cap,
+        .settings-language {
             align-self: flex-start;
             max-width: 100%;
         }

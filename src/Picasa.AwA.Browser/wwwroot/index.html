@@ -62,17 +62,42 @@
         <path d="M4 17l5-5 3.5 3.5L16 12l4 4"></path>
       </svg>
     </div>
-    <div>正在加载 Picasa.AwA WebAssembly 版本…</div>
+    <div id="boot-title">正在加载 Picasa.AwA WebAssembly 版本…</div>
     <small id="boot-detail">首次打开需要下载运行时与解码器，请稍候</small>
   </div>
   <script type="module">
     const boot = document.getElementById('boot');
     const detail = document.getElementById('boot-detail');
+    const title = document.getElementById('boot-title');
+    const english = !(navigator.language || '').toLowerCase().startsWith('zh');
+    const text = english
+      ? {
+          title: 'Loading Picasa.AwA WebAssembly…',
+          detail: 'The first visit downloads the runtime and decoders. Please wait.',
+          loading: 'Loading Picasa.AwA WebAssembly…',
+          failed: 'Failed to load: ',
+          unknown: 'Unknown error',
+          retry: ' (try reloading or use ?renderer=software)',
+        }
+      : {
+          title: '正在加载 Picasa.AwA WebAssembly 版本…',
+          detail: '首次打开需要下载运行时与解码器，请稍候',
+          loading: '正在加载 Picasa.AwA WebAssembly 版本…',
+          failed: '加载失败：',
+          unknown: '未知错误',
+          retry: '（可尝试刷新页面或使用 ?renderer=software）',
+        };
+    if (english) {
+      document.documentElement.lang = 'en';
+      document.title = 'Picasa.AwA · Online viewer';
+      title.textContent = text.title;
+      detail.textContent = text.detail;
+    }
     window.addEventListener('error', (e) => {
-      detail.textContent = '加载失败：' + (e.message || '未知错误');
+      detail.textContent = text.failed + (e.message || text.unknown);
     });
     window.addEventListener('unhandledrejection', (e) => {
-      detail.textContent = '加载失败：' + (e.reason?.message || e.reason || '未知错误');
+      detail.textContent = text.failed + (e.reason?.message || e.reason || text.unknown);
     });
     try {
       const { createAwAuiRuntime } = await import('./_content/AwAUI.Browser/awaui-boot.js');
@@ -83,7 +108,7 @@
       setTimeout(() => boot.remove(), 400);
     } catch (err) {
       console.error(err);
-      detail.textContent = '加载失败：' + (err?.message || err) + '（可尝试刷新页面或使用 ?renderer=software）';
+      detail.textContent = text.failed + (err?.message || err) + text.retry;
     }
   </script>
 </body>

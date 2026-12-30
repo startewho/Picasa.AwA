@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -23,87 +24,93 @@ internal sealed class InfoPanel : Component
         var sections = new NodeList();
         if (header is null)
         {
-            sections.Add(new Text(phase == DocumentPhase.Loading ? "正在读取图片信息…" : "暂无图片信息") { Class = "info-empty" });
+            sections.Add(new Text(phase == DocumentPhase.Loading ? this.T("info.loading") : this.T("info.empty")) { Class = "info-empty" });
         }
         else
         {
             var badgeRow = new Div { Class = "info-badge-row" };
-            badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Secondary, Children = [header.FormatName] });
+            badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Secondary, Children = [header.FormatId == "unknown" ? this.T("format.unknown") : header.FormatName] });
             if (header.IsHdr) badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Accent, Children = ["HDR"] });
             if (header.HasAlpha) badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Default, Children = ["Alpha"] });
-            if (header.FrameCount > 1) badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Default, Children = [$"{header.FrameCount} 帧"] });
+            if (header.FrameCount > 1) badgeRow.Children.Add(new Badge { Variant = BadgeVariant.Default, Children = [this.Plural("info.frameBadge", header.FrameCount)] });
             sections.Add(badgeRow);
 
             if (item is not null)
             {
-                var file = Section("文件",
-                    Row("文件名", item.Name),
-                    Row("位置", item.Location),
-                    Row("大小", item.SizeBytes > 0 ? DisplayFormatting.FileSize(item.SizeBytes) + $"（{item.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)} 字节）" : "未知"),
-                    Row("修改时间", DisplayFormatting.DateTimeText(item.ModifiedUtc)));
+                var file = Section(this.T("info.section.file"),
+                    Row(this.T("info.file.name"), item.Name),
+                    Row(this.T("info.file.location"), item.Location),
+                    Row(this.T("info.file.size"), item.SizeBytes > 0
+                        ? this.T("info.file.sizeValue", ("0", DisplayFormatting.FileSize(item.SizeBytes, store.Language.Value)), ("1", item.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)))
+                        : this.T("common.unknown")),
+                    Row(this.T("info.file.modified"), DisplayFormatting.DateTimeText(item.ModifiedUtc)));
                 sections.Add(file);
             }
 
             var imageRows = new List<Node?>
             {
-                Row("尺寸", $"{header.Width} × {header.Height} 像素"),
-                Row("位深 / 通道", $"{header.BitDepth}-bit · {header.SampleFormat} · {header.Channels} 通道"),
-                Row("透明", header.HasAlpha ? "是" : "否"),
+                Row(this.T("info.image.size"), this.T("info.image.sizeValue", ("0", header.Width), ("1", header.Height))),
+                Row(this.T("info.image.format"), this.T("info.image.formatValue", ("0", header.BitDepth), ("1", header.SampleFormat), ("2", header.Channels))),
+                Row(this.T("info.image.alpha"), header.HasAlpha ? this.T("common.yes") : this.T("common.no")),
             };
-            if (header.Orientation != 1) imageRows.Add(Row("方向", $"EXIF 方向 {header.Orientation}（已校正）"));
-            if (header.DpiX is { } dx) imageRows.Add(Row("分辨率", $"{dx.ToString("0.#", CultureInfo.InvariantCulture)} DPI" + (header.DpiY is { } dy && Math.Abs(dy - dx) > 0.1 ? $" × {dy.ToString("0.#", CultureInfo.InvariantCulture)}" : "")));
+            if (header.Orientation != 1) imageRows.Add(Row(this.T("info.image.orientation"), this.T("info.image.orientationValue", header.Orientation)));
+            if (header.DpiX is { } dx)
+                imageRows.Add(Row(this.T("info.image.dpi"),
+                    header.DpiY is { } dy && Math.Abs(dy - dx) > 0.1
+                        ? this.T("info.image.dpiBoth", ("0", dx.ToString("0.#", CultureInfo.InvariantCulture)), ("1", dy.ToString("0.#", CultureInfo.InvariantCulture)))
+                        : this.T("info.image.dpiSingle", ("0", dx.ToString("0.#", CultureInfo.InvariantCulture)))));
             imageRows.Add(header.FrameKind switch
             {
-                FrameKind.Animation => Row("帧", $"动画 · {header.FrameCount} 帧" + (header.LoopCount is { } loop ? (loop == 0 ? " · 循环" : $" · {loop} 次") : "")),
-                FrameKind.Pages => Row("页数", $"{header.FrameCount} 页"),
-                FrameKind.IconSizes => Row("尺寸数", $"{header.FrameCount} 个尺寸"),
-                _ => Row("帧", "单张静态图"),
+                FrameKind.Animation => Row(this.T("info.image.frames"), this.T("info.image.animationFrames", header.FrameCount) + (header.LoopCount is { } loop ? (loop == 0 ? this.T("info.image.loopForever") : this.T("info.image.loopCount", loop)) : "")),
+                FrameKind.Pages => Row(this.T("info.image.pages"), this.Plural("info.image.pagesValue", header.FrameCount)),
+                FrameKind.IconSizes => Row(this.T("info.image.iconSizes"), this.Plural("info.image.iconSizesValue", header.FrameCount)),
+                _ => Row(this.T("info.image.frames"), this.T("info.image.still")),
             });
-            sections.Add(Section("图像", imageRows.ToArray()));
+            sections.Add(Section(this.T("info.section.image"), imageRows.ToArray()));
 
             var colorRows = new List<Node?>
             {
-                Row("色彩原色", header.ColorPrimaries),
-                Row("传递函数", header.TransferFunction),
-                Row("HDR", header.IsHdr ? "是（当前显示为 SDR 色调映射）" : "否"),
-                Row("ICC 配置", header.IccDescription ?? (header.HasIccProfile ? "已嵌入（无法读取名称）" : "未嵌入")),
+                Row(this.T("info.color.primaries"), header.ColorPrimaries),
+                Row(this.T("info.color.transfer"), header.TransferFunction),
+                Row("HDR", header.IsHdr ? this.T("info.color.hdrYes") : this.T("common.no")),
+                Row(this.T("info.color.icc"), header.IccDescription ?? (header.HasIccProfile ? this.T("info.color.iccEmbeddedUnreadable") : this.T("info.color.iccNotEmbedded"))),
             };
-            var color = Section("色彩", colorRows.ToArray());
+            var color = Section(this.T("info.section.color"), colorRows.ToArray());
             if (header.HasIccProfile || !header.ColorPrimaries.StartsWith("sRGB", StringComparison.Ordinal))
             {
-                color.Children.Add(new Text("当前版本按解码后的 RGB 数值显示，尚未执行完整 ICC 色彩管理。") { Class = "info-hint" });
+                color.Children.Add(new Text(this.T("info.color.iccHint")) { Class = "info-hint" });
             }
             sections.Add(color);
 
             if (!exif.IsEmpty)
             {
                 var exifNodes = new List<Node?>();
-                if (exif.CameraSummary.Length > 0) exifNodes.Add(Row("相机", exif.CameraSummary));
-                if (exif.Lens is not null) exifNodes.Add(Row("镜头", exif.Lens));
-                if (exif.CapturedAt is not null) exifNodes.Add(Row("拍摄时间", exif.CapturedAt));
+                if (exif.CameraSummary.Length > 0) exifNodes.Add(Row(this.T("info.exif.camera"), exif.CameraSummary));
+                if (exif.Lens is not null) exifNodes.Add(Row(this.T("info.exif.lens"), exif.Lens));
+                if (exif.CapturedAt is not null) exifNodes.Add(Row(this.T("info.exif.captured"), exif.CapturedAt));
                 if (exif.ExposureTime is not null || exif.FNumber is not null)
                 {
                     var parts = new List<string>();
                     if (!string.IsNullOrEmpty(exif.ExposureTime)) parts.Add(exif.ExposureTime);
                     if (!string.IsNullOrEmpty(exif.FNumber)) parts.Add(exif.FNumber);
-                    exifNodes.Add(Row("曝光", string.Join("  ", parts)));
+                    exifNodes.Add(Row(this.T("info.exif.exposure"), string.Join("  ", parts)));
                 }
                 if (exif.Iso is { } iso) exifNodes.Add(Row("ISO", iso.ToString(CultureInfo.InvariantCulture)));
                 if (exif.FocalLength is not null || exif.FocalLength35 is not null)
                 {
                     string focal = exif.FocalLength ?? "";
-                    if (exif.FocalLength35 is { } f35) focal += (focal.Length > 0 ? "  " : "") + $"（等效 {f35} mm）";
-                    exifNodes.Add(Row("焦距", focal.Trim()));
+                    if (exif.FocalLength35 is { } f35) focal += (focal.Length > 0 ? "  " : "") + this.T("info.exif.focal35", f35);
+                    exifNodes.Add(Row(this.T("info.exif.focal"), focal.Trim()));
                 }
-                if (exif.HasGps) exifNodes.Add(Row("位置信息", exif.GpsText ?? "含 GPS 信息"));
-                if (exif.Software is not null) exifNodes.Add(Row("软件", exif.Software));
-                if (exif.Artist is not null) exifNodes.Add(Row("作者", exif.Artist));
-                if (exif.Copyright is not null) exifNodes.Add(Row("版权", exif.Copyright));
-                sections.Add(Section("拍摄信息（EXIF）", exifNodes.ToArray()));
+                if (exif.HasGps) exifNodes.Add(Row(this.T("info.exif.gps"), exif.GpsText ?? this.T("info.exif.gpsPresent")));
+                if (exif.Software is not null) exifNodes.Add(Row(this.T("info.exif.software"), exif.Software));
+                if (exif.Artist is not null) exifNodes.Add(Row(this.T("info.exif.artist"), exif.Artist));
+                if (exif.Copyright is not null) exifNodes.Add(Row(this.T("info.exif.copyright"), exif.Copyright));
+                sections.Add(Section(this.T("info.section.exif"), exifNodes.ToArray()));
             }
             else if (phase == DocumentPhase.Ready)
             {
-                sections.Add(Section("拍摄信息（EXIF）", new Text("未发现 EXIF 拍摄信息。") { Class = "info-empty" }));
+                sections.Add(Section(this.T("info.section.exif"), new Text(this.T("info.exif.none")) { Class = "info-empty" }));
             }
         }
 
@@ -117,8 +124,8 @@ internal sealed class InfoPanel : Component
                     Class = "info-header",
                     Children =
                     [
-                        new Text("图片信息") { Class = "info-title" },
-                        Ui.IconButton(ArcIcons.X, "关闭信息面板", _ => store.SetInfoOpen(false), size: "17px", extraClass: "small"),
+                        new Text(this.T("info.title")) { Class = "info-title" },
+                        Ui.IconButton(ArcIcons.X, this.T("info.close"), _ => store.SetInfoOpen(false), size: "17px", extraClass: "small"),
                     ],
                 },
                 new Div { Class = "info-scroll", Children = sections },

@@ -245,15 +245,16 @@ Picasa.AwA.slnx
 
 ## 2. 技术基线（调研结论）
 
-截至设计时的 NuGet 版本（实施时以实际还原版本为准，并在 M0 验证）：
+当前 NuGet 基线（v0.22 更新）：
 
 | 依赖 | 版本 | 用途与说明 |
 |---|---|---|
-| `AwAUI.Desktop.App` | 0.3.16 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
-| `AwAUI.Arc` | 0.3.6 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；已与 AwAUI 0.3.16 组合验证 |
+| `AwAUI.Desktop.App` | 0.3.32 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
+| `AwAUI` / `AwAUI.Imaging` / `AwAUI.Localization` / `AwAUI.Localization.Json` | 0.3.32 | 核心运行时、图像基础、官方本地化与 JSON 译文解析 |
+| `AwAUI.Arc` | 0.3.11 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；已与 AwAUI 0.3.32 组合验证 |
 | `Sdcb.SimdCodecs` | 2.1.0 | 内建解码门面；纯托管、SIMD、NativeAOT 兼容 |
 | `Sdcb.SimdCodecs.Heif` | 2.1.0（可选） | HEIC 解码，需显式注册；HEVC 专利需产品侧决策 |
-| `AwAUI.DevTools` | 0.3.16（仅 Debug） | 性能与重建诊断 |
+| `AwAUI.DevTools` | 0.3.32（仅 Debug） | 性能与重建诊断 |
 
 ### 2.1 必须尊重的 AwAUI / Arc 事实
 
@@ -1025,3 +1026,15 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **缩略图缓存延迟解析**：`ThumbnailService` 新增 `EnableLazyDiskCache(Func<string?>)`，`ResolveCacheDirectory()` 在 `LoadCoreAsync` 后台线程首次请求时执行 provider 并通过 `_gate` 保护一次性解析；构造函数与 `EnableDiskCache(string?)` 不再同步创建目录，`WriteDisk` 仍创建父目录。`AppStore.ConfigureStorage` 传入 `() => Path.Combine(paths.Cache, "thumbs")`，避免 UI 线程在启动时访问 `paths.Cache` 触发 `AppPaths.Ensure` 目录创建。
 - **Post 即时唤醒**：`AppStore` 新增 `_postWake`、`_postWakePending` 与 `SetPostWake(Action?)`；`Post` 入队后用 `Interlocked.CompareExchange` 合并唤醒，`DrainPosted` 清 pending 标志、处理最多 64 项，若队列仍有剩余则重新唤醒。`PicasaShell.OnMount` 用 `root.Host.Dispatcher.Post` 安装回调（`_mounted` 守卫），`OnUnmount` 清除；原 `SchedulePostDrain` 8ms 时钟保留作为无线程 dispatcher 平台、幻灯片计时与保险轮询。
 - **测试与验证**：新增 `Window_icon_assets_decode_at_runtime_sizes`、`Lazy_thumbnail_cache_provider_resolves_on_first_thumbnail_request`、`Date_group_title_uses_chinese_weekday_without_culture_data`；全量 57 个 xUnit 测试通过；桌面 NativeAOT `--software --smoke-test --smoke-settings` 退出码 0，Browser Release 构建通过。
+
+---
+
+## 27. v0.22 多语言支持与 AwAUI 最新依赖
+
+- **依赖**：`Directory.Build.props` 更新 `AwAuiVersion=0.3.32`、`ArcVersion=0.3.11`、`SimdCodecsVersion=2.1.0`；`Picasa.AwA.App.csproj` 增加 `AwAUI.Localization` 与 `AwAUI.Localization.Json`，并将 `Locales\*.json` 以 `WithCulture=false`、行为 `Picasa.AwA.App.Locales.<culture>.json` 嵌入资源。
+- **本地化核心**：`AppLocalization` 定义 `zh-CN`/`en`、`NormalizeLanguage`、`CreateManager`；`CreateManager` 创建官方 `LocalizationManager(culture, en)` 并 `AddSource(JsonLocalizationSource.FromEmbeddedResources(...))`，`MissingKeyBehavior=ReturnKey`。`AppStore` 持有懒加载 `LocalizationManager Localization` 与 `State<string> Language`，`LoadLists/SaveLists` 读写 `LANGUAGE\t...`；`SetLanguage` 同步 `Localization.SetCulture`、更新来源标题/清空瞬时状态并保存。`AppStore` 构造时后台预热 `CultureInfo` 的 `zh-CN`/`en` 日期数据，重叠窗口创建。
+- **响应式 UI**：`PicasaShell.Build` 与 `SettingsWindowRoot.Build` 用官方 `LocalizationProvider { Manager = store.Localization }` 包裹子树；所有界面/菜单/设置/信息面板组件通过 `this.T(...)` / `this.Plural(...)` 获取文本，依赖管理器文化变更自动重建；`AppStore` Toast/错误通过 `Tr(...)`，`ImageCodecService` 接受 `Func<string, object?[], string>` 翻译委托（默认英文回退），`RecycleBin`/`ExternalAppBridge`/`FileAssociationBridge` 接受可选 `LocalizationManager`。
+- **设置界面**：新增“通用”（`settings-nav-general`）分区与语言 `SegmentedControl`（`settings-language`：`中文`/`English`）；独立设置窗口标题通过 `UseEffect` 跟随语言更新；`AppStyles` 复用 `.browse-preview-card` 纵向布局并添加 `.settings-language`。
+- **格式化与资源**：`DisplayFormatting.DateGroupTitle(local, language)`/`FileSize(bytes, language)` 支持中英；英文日期分组使用内建星期/月份表；复数消息使用官方 `Plural` 的 `one/other` 分支（`library.photoCountSize`、`library.grid.photoCount`、`library.openedCount` 等）。`Locales/zh-CN.json` 与 `Locales/en.json` 各 353 个键且键集合一致，覆盖图库、查看器、信息面板、菜单、设置、Toast、错误与回收站/外部程序/注册表提示。
+- **平台**：为使用 `CultureInfo` 本地化，桌面/Android/浏览器 `<InvariantGlobalization>false</InvariantGlobalization>`（浏览器加载 ICU 数据以支持切换）；`wwwroot/index.html` 按 `navigator.language` 切换加载/错误文案。
+- **测试**：新增本地化目录/复数/回退、语言持久化与 `AppStore` 字符串、Headless UI 响应式切换与设置语言控件测试，更新 `Date_group_title_uses_chinese_weekday_without_culture_data` 英文断言；60 个 xUnit 测试通过。

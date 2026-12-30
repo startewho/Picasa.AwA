@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 
@@ -175,25 +176,29 @@ public sealed class PicasaShell : Component
             return (Action?)null;
         }, screen);
         Node content = screen == AppScreen.Viewer ? new ViewerBody() : new LibraryView();
-        return Provide(_store, new Div
+        return Provide(_store, new LocalizationProvider
         {
-            Ref = _rootRef,
-            Class = ClassValue.Cx("picasa-app", ("theme-light", light)),
-            TabIndex = 0,
-            OnKeyDown = OnRootKeyDown,
-            OnPointerDown = OnRootPointerDown,
-            OnDragEnter = OnRootDragEnter,
-            OnDragOver = OnRootDragOver,
-            OnDragLeave = OnRootDragLeave,
-            OnDrop = OnRootDrop,
-            Children =
-            [
-                content,
-                new ToastOverlay(),
-                new DragDropOverlay(),
-                new ContextMenuOverlay(),
-                new SettingsOverlay(),
-            ],
+            Manager = _store.Localization,
+            Child = new Div
+            {
+                Ref = _rootRef,
+                Class = ClassValue.Cx("picasa-app", ("theme-light", light)),
+                TabIndex = 0,
+                OnKeyDown = OnRootKeyDown,
+                OnPointerDown = OnRootPointerDown,
+                OnDragEnter = OnRootDragEnter,
+                OnDragOver = OnRootDragOver,
+                OnDragLeave = OnRootDragLeave,
+                OnDrop = OnRootDrop,
+                Children =
+                [
+                    content,
+                    new ToastOverlay(),
+                    new DragDropOverlay(),
+                    new ContextMenuOverlay(),
+                    new SettingsOverlay(),
+                ],
+            },
         });
     }
 

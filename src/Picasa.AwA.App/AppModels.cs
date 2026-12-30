@@ -33,7 +33,7 @@ public sealed record MediaEntry(MediaItem Item, ImageHeader? Header, ExifInfo Ex
     public static MediaEntry Pending(MediaItem item) => new(item, null, ExifInfo.Empty, null);
 }
 
-public sealed record QuickFolder(string Label, string Path);
+public sealed record QuickFolder(string LabelKey, string Path);
 
 /// <summary>A user-configured external application shown in the image context menu ("用 … 打开").</summary>
 public sealed record ExternalApp(string Name, string ExecutablePath, string Arguments = "");

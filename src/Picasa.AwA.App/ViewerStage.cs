@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
@@ -320,7 +321,7 @@ internal sealed class StageOverlay : Component
                 Class = "stage-nav left",
                 Role = Role.Button,
                 TabIndex = 0,
-                AriaLabel = "上一张",
+                AriaLabel = this.T("viewer.stage.prev"),
                 OnClick = _ => store.Previous(),
                 Children = [new Icon(ArcIcons.ChevronLeft) { Size = "26px" }],
             });
@@ -332,7 +333,7 @@ internal sealed class StageOverlay : Component
                 Class = "stage-nav right",
                 Role = Role.Button,
                 TabIndex = 0,
-                AriaLabel = "下一张",
+                AriaLabel = this.T("viewer.stage.next"),
                 OnClick = _ => store.Next(),
                 Children = [new Icon(ArcIcons.ChevronRight) { Size = "26px" }],
             });
@@ -341,8 +342,8 @@ internal sealed class StageOverlay : Component
         var badges = new NodeList();
         if (header is not null)
         {
-            badges.Add(new Div { Class = "stage-pill", Children = [new Text(header.FormatName)] });
-            if (header.IsHdr) badges.Add(new Div { Class = "stage-pill hdr", Children = [new Text("HDR · 已映射到 SDR")] });
+            badges.Add(new Div { Class = "stage-pill", Children = [new Text(header.FormatId == "unknown" ? this.T("format.unknown") : header.FormatName)] });
+            if (header.IsHdr) badges.Add(new Div { Class = "stage-pill hdr", Children = [new Text(this.T("viewer.stage.hdrBadge"))] });
         }
         if (badges.Count > 0) children.Add(new Div { Class = "stage-badges", Children = badges });
 
@@ -354,7 +355,7 @@ internal sealed class StageOverlay : Component
                 Children =
                 [
                     new Icon(ArcIcons.LoaderCircle) { Size = "15px" },
-                    new Text(header is { FrameKind: FrameKind.Animation } ? "正在准备动画…" : "正在解码…"),
+                    new Text(header is { FrameKind: FrameKind.Animation } ? this.T("viewer.stage.preparingAnimation") : this.T("viewer.stage.decoding")),
                 ],
             });
         }
@@ -364,17 +365,17 @@ internal sealed class StageOverlay : Component
             string name = index >= 0 && index < entries.Count ? entries[index].Item.Name : "";
             var actions = new NodeList
             {
-                Ui.TextButton("重试", ArcIcons.RefreshCw, _ => store.RetryActive(), "accent small"),
+                Ui.TextButton(this.T("viewer.stage.retry"), ArcIcons.RefreshCw, _ => store.RetryActive(), "accent small"),
             };
             if (index >= 0 && index < entries.Count - 1)
-                actions.Add(Ui.TextButton("下一张", ArcIcons.ArrowRight, _ => store.Next(), "soft small"));
+                actions.Add(Ui.TextButton(this.T("viewer.stage.nextImage"), ArcIcons.ArrowRight, _ => store.Next(), "soft small"));
             children.Add(new Div
             {
                 Class = "stage-error-card",
                 Children =
                 [
                     new Div { Class = "stage-error-icon", Children = [new Icon(ArcIcons.CircleAlert) { Size = "24px" }] },
-                    new Text("无法显示这张图片") { Class = "stage-error-title" },
+                    new Text(this.T("viewer.stage.errorTitle")) { Class = "stage-error-title" },
                     new Text(name) { Class = "library-meta" },
                     new Text(error) { Class = "stage-error-msg" },
                     new Div { Class = "stage-error-actions", Children = actions },
@@ -387,13 +388,13 @@ internal sealed class StageOverlay : Component
             int count = header.FrameCount;
             int current = Math.Clamp(frame, 0, count - 1);
             string label = header.FrameKind == FrameKind.IconSizes
-                ? $"尺寸 {current + 1} / {count}"
-                : $"第 {current + 1} / {count} 页";
+                ? this.T("viewer.stage.sizePager", ("current", current + 1), ("count", count))
+                : this.T("viewer.stage.pagePager", ("current", current + 1), ("count", count));
             var left = new Div
             {
                 Class = ClassValue.Cx("pager-btn", ("disabled", current <= 0)),
                 Role = Role.Button,
-                AriaLabel = "上一页",
+                AriaLabel = this.T("viewer.stage.prevPage"),
                 OnClick = current > 0 ? _ => store.ChangeFrame(-1) : null,
                 Children = [new Icon(ArcIcons.ChevronLeft) { Size = "16px" }],
             };
@@ -401,7 +402,7 @@ internal sealed class StageOverlay : Component
             {
                 Class = ClassValue.Cx("pager-btn", ("disabled", current >= count - 1)),
                 Role = Role.Button,
-                AriaLabel = "下一页",
+                AriaLabel = this.T("viewer.stage.nextPage"),
                 OnClick = current < count - 1 ? _ => store.ChangeFrame(1) : null,
                 Children = [new Icon(ArcIcons.ChevronRight) { Size = "16px" }],
             };

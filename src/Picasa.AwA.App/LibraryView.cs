@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -76,8 +77,12 @@ internal sealed class LibrarySubBar : Component
             }
         }
 
-        string heading = query.Length > 0 ? $"“{query}” 的搜索结果" : store.FolderTitle.Value;
-        string meta = busy ? "正在读取…" : count == 0 ? "没有图片" : $"{count} 张 · {DisplayFormatting.FileSize(bytes)}";
+        string heading = query.Length > 0 ? this.T("library.subbar.searchHeading", ("query", query)) : store.FolderTitle.Value;
+        string meta = busy
+            ? this.T("library.subbar.reading")
+            : count == 0
+                ? this.T("library.subbar.noPhotos")
+                : this.Plural("library.photoCountSize", count, DisplayFormatting.FileSize(bytes, store.Language.Value));
 
         return new Div
         {
@@ -87,8 +92,8 @@ internal sealed class LibrarySubBar : Component
                 new Text(heading) { Class = "library-heading" },
                 new Text(meta) { Class = "library-meta" },
                 new Div { Class = "topbar-spacer" },
-                Ui.ChipButton(AppStore.SortLabel(store.Sort.Value), ArcIcons.ArrowDownWideNarrow, _ => store.CycleSort(), "切换排序方式"),
-                Ui.ChipButton("缩略图", ArcIcons.LayoutGrid, _ => store.ToggleTileSize(), "切换缩略图大小"),
+                Ui.ChipButton(store.SortLabel(store.Sort.Value), ArcIcons.ArrowDownWideNarrow, _ => store.CycleSort(), this.T("library.subbar.sortTooltip")),
+                Ui.ChipButton(this.T("library.subbar.tiles"), ArcIcons.LayoutGrid, _ => store.ToggleTileSize(), this.T("library.subbar.tilesTooltip")),
             ],
         };
     }

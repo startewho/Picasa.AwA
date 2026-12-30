@@ -14,6 +14,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\assets\app-icon.png" LogicalName="Picasa.AwA.App.Assets.app-icon.png" />
     <EmbeddedResource Include="..\..\assets\app-icon-64.png" LogicalName="Picasa.AwA.App.Assets.app-icon-64.png" />
+    <EmbeddedResource Include="Locales\*.json" WithCulture="false" LogicalName="Picasa.AwA.App.Locales.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,5 +23,7 @@
     <PackageReference Include="AwAUI" Version="$(AwAuiVersion)" />
     <PackageReference Include="AwAUI.Arc" Version="$(ArcVersion)" />
     <PackageReference Include="AwAUI.Imaging" Version="$(AwAuiVersion)" />
+    <PackageReference Include="AwAUI.Localization" Version="$(AwAuiVersion)" />
+    <PackageReference Include="AwAUI.Localization.Json" Version="$(AwAuiVersion)" />
   </ItemGroup>
 </Project>

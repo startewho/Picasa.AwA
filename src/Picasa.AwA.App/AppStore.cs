@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -9,6 +10,7 @@ using System.Threading.Tasks;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
@@ -19,8 +21,10 @@ namespace Picasa.AwA.App;
 /// <summary>Application state and actions. UI components read State fields in Build() and call methods for discrete events.</summary>
 public sealed class AppStore
 {
-    private readonly ImageCodecService _codec = new();
+    private readonly ImageCodecService _codec;
     private readonly ThumbnailService _thumbnails;
+    private readonly object _localizationGate = new();
+    private LocalizationManager? _localization;
     private readonly ConcurrentQueue<Action> _posted = new();
     private readonly Dictionary<string, MediaItem> _sessionItems = new(StringComparer.Ordinal);
     private string? _listsPath;
@@ -52,17 +56,52 @@ public sealed class AppStore
 
     public AppStore()
     {
+        _codec = new ImageCodecService(TranslateImaging);
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
         _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220);
         int fixedConcurrency = mobile ? 2 : Math.Clamp(Environment.ProcessorCount, 2, 4);
         _inspectFixedGate = new SemaphoreSlim(fixedConcurrency, fixedConcurrency);
         _inspectSlowGate = new SemaphoreSlim(2, 2);
         Stage.DetailRequested += OnDetailRequested;
+        // Warm globalization data off the UI thread so official CultureInfo-based localization does not block
+        // window creation on first use.
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _ = CultureInfo.GetCultureInfo(AppLocalization.Chinese).DateTimeFormat;
+                _ = CultureInfo.GetCultureInfo(AppLocalization.English).DateTimeFormat;
+            }
+            catch { }
+        });
     }
 
     public ImageCodecService Codec => _codec;
     public ThumbnailService Thumbnails => _thumbnails;
     public StageController Stage { get; } = new();
+
+    /// <summary>Official AwAUI localization manager backed by the embedded JSON catalogs.</summary>
+    public LocalizationManager Localization
+    {
+        get
+        {
+            var current = System.Threading.Volatile.Read(ref _localization);
+            if (current is not null) return current;
+            lock (_localizationGate)
+            {
+                _localization ??= AppLocalization.CreateManager(Language.Peek());
+                return _localization;
+            }
+        }
+    }
+
+    public State<string> Language { get; } = new(AppLocalization.DefaultLanguage);
+
+    private string TranslateImaging(string key, object?[] args) => Localization.T(key, args);
+
+    private string Tr(string key) => Localization.T(key);
+
+    private string Tr(string key, params object?[] args) => Localization.T(key, args);
 
     // ---- navigation / content state
     public State<AppScreen> Screen { get; } = new(AppScreen.Library);
@@ -157,6 +196,28 @@ public sealed class AppStore
         SaveLists();
     }
 
+    public void SetLanguage(string? language)
+    {
+        string normalized = AppLocalization.NormalizeLanguage(language);
+        bool changed = Language.Peek() != normalized;
+        Language.Value = normalized;
+        LocalizationManager manager;
+        lock (_localizationGate)
+        {
+            _localization ??= AppLocalization.CreateManager(normalized);
+            manager = _localization;
+        }
+        manager.SetCulture(CultureInfo.GetCultureInfo(normalized));
+        if (!changed) return;
+        if (Source.Peek() == LibrarySource.Favorites) FolderTitle.Value = Localization.T("title.favorites");
+        else if (Source.Peek() == LibrarySource.Recent) FolderTitle.Value = Localization.T("title.recent");
+        else if (Source.Peek() == LibrarySource.Picked) FolderTitle.Value = Localization.T("title.picked");
+        else if (FolderTitle.Peek() is "图库" or "Library") FolderTitle.Value = Localization.T("library.title");
+        if (!string.IsNullOrEmpty(StatusText.Peek())) StatusText.Value = "";
+        if (!string.IsNullOrEmpty(ToastText.Peek())) ToastText.Value = "";
+        SaveLists();
+    }
+
     private Action? _postWake;
     private int _postWakePending;
 
@@ -215,14 +276,16 @@ public sealed class AppStore
                     {
                         if (string.IsNullOrWhiteSpace(name))
                         {
-                            try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = "外部程序"; }
+                            try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = Localization.T("external.defaultName"); }
                         }
-                        apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? "外部程序" : name!, exe, args));
+                        apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? Localization.T("external.defaultName") : name!, exe, args));
                     }
                 }
             }
             else if (raw == "THEME\tlight") light = true;
             else if (raw == "THEME\tdark") light = false;
+            else if (raw.StartsWith("LANGUAGE\t", StringComparison.Ordinal))
+                Language.Value = AppLocalization.NormalizeLanguage(raw["LANGUAGE\t".Length..]);
             else if (raw == "SUBFOLDERS\t1" || raw == "SUBFOLDERS\ttrue") IncludeSubfolders.Value = true;
             else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
             else if (raw.StartsWith("PREVIEW_MAX_MP\t", StringComparison.Ordinal))
@@ -235,6 +298,8 @@ public sealed class AppStore
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
         ExternalApps.Value = apps.ToArray();
         if (light is { } saved) IsLightTheme.Value = saved;
+        var localization = System.Threading.Volatile.Read(ref _localization);
+        if (localization is not null) localization.SetCulture(CultureInfo.GetCultureInfo(Language.Peek()));
     }
 
     private void SaveLists()
@@ -245,8 +310,9 @@ public sealed class AppStore
             var lines = new List<string>
             {
                 IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark",
+                "LANGUAGE\t" + Language.Peek(),
                 IncludeSubfolders.Peek() ? "SUBFOLDERS\t1" : "SUBFOLDERS\t0",
-                "PREVIEW_MAX_MP\t" + PreviewMaxMegapixels.Peek().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "PREVIEW_MAX_MP\t" + PreviewMaxMegapixels.Peek().ToString(CultureInfo.InvariantCulture),
             };
             foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
             foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
@@ -307,7 +373,7 @@ public sealed class AppStore
         var key = StorageKeyOf(item);
         if (key is null)
         {
-            Toast("已选择的外部图片暂不能收藏");
+            Toast(Tr("toast.favoriteNotSupported"));
             return;
         }
         RememberSessionItem(item);
@@ -316,12 +382,12 @@ public sealed class AppStore
         if (idx >= 0)
         {
             list.RemoveAt(idx);
-            Toast("已取消收藏");
+            Toast(Tr("toast.unfavorited"));
         }
         else
         {
             list.Insert(0, key);
-            Toast("已加入收藏");
+            Toast(Tr("toast.favorited"));
         }
         Favorites.Value = list.ToArray();
         SaveLists();
@@ -344,24 +410,24 @@ public sealed class AppStore
     {
         var result = new List<QuickFolder>();
         if (OperatingSystem.IsBrowser()) return result;
-        void Add(string label, Environment.SpecialFolder folder)
+        void Add(string labelKey, Environment.SpecialFolder folder)
         {
             try
             {
                 var path = Environment.GetFolderPath(folder);
                 if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path) && !result.Any(q => string.Equals(q.Path, path, StringComparison.OrdinalIgnoreCase)))
-                    result.Add(new QuickFolder(label, path));
+                    result.Add(new QuickFolder(labelKey, path));
             }
             catch { }
         }
-        Add("图片", Environment.SpecialFolder.MyPictures);
-        Add("桌面", Environment.SpecialFolder.DesktopDirectory);
+        Add("library.quick.pictures", Environment.SpecialFolder.MyPictures);
+        Add("library.quick.desktop", Environment.SpecialFolder.DesktopDirectory);
         try
         {
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var downloads = string.IsNullOrEmpty(home) ? null : Path.Combine(home, "Downloads");
             if (downloads is not null && Directory.Exists(downloads) && !result.Any(q => string.Equals(q.Path, downloads, StringComparison.OrdinalIgnoreCase)))
-                result.Add(new QuickFolder("下载", downloads));
+                result.Add(new QuickFolder("library.quick.downloads", downloads));
         }
         catch { }
         return result;
@@ -474,7 +540,7 @@ public sealed class AppStore
                 if (ct.IsCancellationRequested) break;
                 var updated = scan.IsOk
                     ? new MediaEntry(item, scan.Header, scan.Exif, null)
-                    : new MediaEntry(item, null, ExifInfo.Empty, scan.Error ?? "无法读取");
+                    : new MediaEntry(item, null, ExifInfo.Empty, scan.Error ?? Tr("library.unreadable"));
                 Post(() =>
                 {
                     if (epoch != _inspectEpoch || ct.IsCancellationRequested) return;
@@ -597,7 +663,7 @@ public sealed class AppStore
         FolderTitle.Value = string.IsNullOrWhiteSpace(title) ? path : title;
         SearchQuery.Value = "";
         IsBusy.Value = true;
-        StatusText.Value = "正在扫描文件夹…";
+        StatusText.Value = Tr("status.scanning");
         Stage.SetEmpty();
         try
         {
@@ -616,7 +682,7 @@ public sealed class AppStore
                 var sorted = SortEntries(scanned.Select(MediaEntry.Pending).ToArray(), Sort.Peek());
                 Entries.Value = sorted;
                 IsBusy.Value = false;
-                StatusText.Value = sorted.Count == 0 ? "这个文件夹里没有可查看的图片" : "";
+                StatusText.Value = sorted.Count == 0 ? Tr("status.folderEmpty") : "";
                 if (sorted.Count > 0)
                 {
                     int focusIndex = focusFilePath is null ? -1 : IndexOfFilePath(sorted, focusFilePath);
@@ -635,7 +701,7 @@ public sealed class AppStore
                 Entries.Value = Array.Empty<MediaEntry>();
                 IsBusy.Value = false;
                 StatusText.Value = "";
-                Toast("无法读取文件夹：" + Short(ex.Message, 80));
+                Toast(Tr("toast.folderReadFailed", Short(ex.Message, 80)));
             });
         }
     }
@@ -650,7 +716,7 @@ public sealed class AppStore
         combined.AddRange(existing);
         foreach (var item in batch) combined.Add(MediaEntry.Pending(item));
         Entries.Value = combined.ToArray();
-        StatusText.Value = $"正在扫描文件夹… 已发现 {combined.Count} 张";
+        StatusText.Value = Tr("status.scanningFound", combined.Count);
     }
 
     private const int FolderBatchSize = 64;
@@ -733,7 +799,7 @@ public sealed class AppStore
         var sorted = SortEntries(items.Select(MediaEntry.Pending).ToArray(), Sort.Peek());
         Entries.Value = sorted;
         SelectedId.Value = "";
-        StatusText.Value = sorted.Count == 0 ? "这里还没有图片" : "";
+        StatusText.Value = sorted.Count == 0 ? Tr("status.listEmpty") : "";
         if (sorted.Count > 0)
         {
             if (!string.IsNullOrEmpty(openFilePath))
@@ -770,12 +836,12 @@ public sealed class AppStore
         Entries.Value = SortEntries(Entries.Peek(), next);
     }
 
-    public static string SortLabel(FolderSort sort) => sort switch
+    public string SortLabel(FolderSort sort) => sort switch
     {
-        FolderSort.DateNewest => "按日期",
-        FolderSort.Name => "按名称",
-        FolderSort.SizeLargest => "按大小",
-        _ => "按格式",
+        FolderSort.DateNewest => Tr("library.sort.date"),
+        FolderSort.Name => Tr("library.sort.name"),
+        FolderSort.SizeLargest => Tr("library.sort.size"),
+        _ => Tr("library.sort.type"),
     };
 
     private static IReadOnlyList<MediaEntry> SortEntries(IReadOnlyList<MediaEntry> entries, FolderSort sort)
@@ -814,7 +880,7 @@ public sealed class AppStore
         catch { return; }
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
         {
-            await LoadItemsAsync([target], LibrarySource.Picked, "已选择", folder, enterFirst: true, openFilePath: fullPath);
+            await LoadItemsAsync([target], LibrarySource.Picked, Tr("title.picked"), folder, enterFirst: true, openFilePath: fullPath);
             return;
         }
 
@@ -941,7 +1007,7 @@ public sealed class AppStore
         }
         catch (Exception ex)
         {
-            Toast("启动加载失败：" + Short(ex.Message, 80));
+            Toast(Tr("toast.startupFailed", Short(ex.Message, 80)));
         }
     }
 
@@ -965,14 +1031,14 @@ public sealed class AppStore
     public async Task ShowFavoritesAsync()
     {
         var list = ResolveStoredItems(Favorites.Peek());
-        await LoadItemsAsync(list, LibrarySource.Favorites, "收藏", null, false);
-        if (list.Count == 0) Toast("还没有收藏：在查看器中点击 ♥ 收藏图片");
+        await LoadItemsAsync(list, LibrarySource.Favorites, Tr("title.favorites"), null, false);
+        if (list.Count == 0) Toast(Tr("toast.noFavorites"));
     }
 
     public async Task ShowRecentAsync()
     {
         var list = ResolveStoredItems(Recents.Peek());
-        await LoadItemsAsync(list, LibrarySource.Recent, "最近查看", null, false);
+        await LoadItemsAsync(list, LibrarySource.Recent, Tr("title.recent"), null, false);
     }
 
     public void GoLibrary()
@@ -1079,20 +1145,20 @@ public sealed class AppStore
     {
         if (!FileAssociationBridge.IsSupported)
         {
-            Toast("文件关联仅支持 Windows 桌面版");
+            Toast(Tr("assoc.windowsOnly"));
             return;
         }
         string ext = extension.Trim().TrimStart('.').ToLowerInvariant();
         if (!FormatCatalog.IsKnownExtension(ext)) return;
         bool on = IsExtensionAssociated(ext);
-        string? error = FileAssociationBridge.SetAssociated(ext, !on);
+        string? error = FileAssociationBridge.SetAssociated(ext, !on, Localization);
         if (!string.IsNullOrEmpty(error))
         {
-            Toast("设置文件关联失败：" + Short(error, 70));
+            Toast(Tr("toast.associationFailed", Short(error!, 70)));
             return;
         }
         RefreshFileAssociations();
-        Toast(!on ? $"已关联 .{ext}（双击即可用 Picasa.AwA 打开）" : $"已取消关联 .{ext}");
+        Toast(!on ? Tr("toast.associationOn", ext) : Tr("toast.associationOff", ext));
     }
 
     public void ToggleFormatAssociation(string formatName, IReadOnlyList<string> extensions)
@@ -1110,7 +1176,7 @@ public sealed class AppStore
     {
         if (!FileAssociationBridge.IsSupported)
         {
-            Toast("文件关联仅支持 Windows 桌面版");
+            Toast(Tr("assoc.windowsOnly"));
             return;
         }
         if (extensions.Count == 0) return;
@@ -1122,7 +1188,7 @@ public sealed class AppStore
         {
             string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
             if (ext.Length == 0 || !FormatCatalog.IsKnownExtension(ext)) continue;
-            string? error = FileAssociationBridge.SetAssociated(ext, target);
+            string? error = FileAssociationBridge.SetAssociated(ext, target, Localization);
             if (!string.IsNullOrEmpty(error))
             {
                 failures++;
@@ -1131,15 +1197,15 @@ public sealed class AppStore
             else changed++;
         }
         RefreshFileAssociations();
-        if (failures > 0) Toast($"设置 {formatName} 关联失败：{Short(firstError ?? "", 60)}");
-        else if (changed > 0) Toast(target ? $"已关联 {formatName} 格式（{changed} 个扩展名）" : $"已取消关联 {formatName} 格式");
+        if (failures > 0) Toast(Tr("toast.formatAssocFailed", formatName, Short(firstError ?? "", 60)));
+        else if (changed > 0) Toast(target ? Tr("toast.formatAssocOn", formatName, changed) : Tr("toast.formatAssocOff", formatName));
     }
 
     public void SetAllFileAssociations(bool associate)
     {
         if (!FileAssociationBridge.IsSupported)
         {
-            Toast("文件关联仅支持 Windows 桌面版");
+            Toast(Tr("assoc.windowsOnly"));
             return;
         }
         int failures = 0;
@@ -1148,7 +1214,7 @@ public sealed class AppStore
         {
             string ext = raw.Trim().TrimStart('.').ToLowerInvariant();
             if (ext.Length == 0) continue;
-            string? error = FileAssociationBridge.SetAssociated(ext, associate);
+            string? error = FileAssociationBridge.SetAssociated(ext, associate, Localization);
             if (!string.IsNullOrEmpty(error))
             {
                 failures++;
@@ -1157,15 +1223,15 @@ public sealed class AppStore
         }
         RefreshFileAssociations();
         if (failures > 0)
-            Toast($"部分格式关联失败（{failures} 个）：" + Short(firstError ?? "", 60));
+            Toast(Tr("toast.someAssocFailed", failures, Short(firstError ?? "", 60)));
         else
-            Toast(associate ? $"已关联全部 {AssociatedExtensions.Peek().Count} 种图片格式" : "已取消全部图片格式关联");
+            Toast(associate ? Tr("toast.allAssocOn", AssociatedExtensions.Peek().Count) : Tr("toast.allAssocOff"));
     }
 
     public void OpenDefaultAppsSettings()
     {
-        string? error = FileAssociationBridge.OpenDefaultApps();
-        if (!string.IsNullOrEmpty(error)) Toast("无法打开系统默认应用设置：" + Short(error, 60));
+        string? error = FileAssociationBridge.OpenDefaultApps(Localization);
+        if (!string.IsNullOrEmpty(error)) Toast(Tr("toast.openDefaultAppsFailed", Short(error!, 60)));
     }
 
     public bool AddExternalApp(string? name, string? executable, string? arguments)
@@ -1173,14 +1239,14 @@ public sealed class AppStore
         string exe = (executable ?? "").Trim().Trim('"');
         if (exe.Length == 0)
         {
-            Toast("请填写外部程序路径");
+            Toast(Tr("toast.externalPathRequired"));
             return false;
         }
         try { exe = Environment.ExpandEnvironmentVariables(exe); }
         catch { }
         if ((Path.IsPathRooted(exe) || exe.Contains('/') || exe.Contains('\\')) && !File.Exists(exe))
         {
-            Toast("找不到外部程序：" + Short(exe, 60));
+            Toast(Tr("toast.externalNotFound", Short(exe, 60)));
             return false;
         }
         string appName = (name ?? "").Trim();
@@ -1188,12 +1254,12 @@ public sealed class AppStore
         {
             try { appName = Path.GetFileNameWithoutExtension(exe); } catch { appName = ""; }
         }
-        if (appName.Length == 0) appName = "外部程序";
+        if (appName.Length == 0) appName = Tr("external.defaultName");
         string args = (arguments ?? "").Trim();
         var list = new List<ExternalApp>(ExternalApps.Peek()) { new(appName, exe, args) };
         ExternalApps.Value = list.ToArray();
         SaveLists();
-        Toast($"已添加外部程序：{Short(appName, 30)}");
+        Toast(Tr("toast.externalAdded", Short(appName, 30)));
         return true;
     }
 
@@ -1204,14 +1270,14 @@ public sealed class AppStore
         string exe = (executable ?? "").Trim().Trim('"');
         if (exe.Length == 0)
         {
-            Toast("请填写外部程序路径");
+            Toast(Tr("toast.externalPathRequired"));
             return false;
         }
         try { exe = Environment.ExpandEnvironmentVariables(exe); }
         catch { }
         if ((Path.IsPathRooted(exe) || exe.Contains('/') || exe.Contains('\\')) && !File.Exists(exe))
         {
-            Toast("找不到外部程序：" + Short(exe, 60));
+            Toast(Tr("toast.externalNotFound", Short(exe, 60)));
             return false;
         }
         string appName = (name ?? "").Trim();
@@ -1219,11 +1285,11 @@ public sealed class AppStore
         {
             try { appName = Path.GetFileNameWithoutExtension(exe); } catch { appName = ""; }
         }
-        if (appName.Length == 0) appName = "外部程序";
+        if (appName.Length == 0) appName = Tr("external.defaultName");
         list[index] = new ExternalApp(appName, exe, (arguments ?? "").Trim());
         ExternalApps.Value = list.ToArray();
         SaveLists();
-        Toast($"已更新外部程序：{Short(appName, 30)}");
+        Toast(Tr("toast.externalUpdated", Short(appName, 30)));
         return true;
     }
 
@@ -1235,7 +1301,7 @@ public sealed class AppStore
         list.RemoveAt(index);
         ExternalApps.Value = list.ToArray();
         SaveLists();
-        Toast($"已移除外部程序：{Short(removed.Name, 30)}");
+        Toast(Tr("toast.externalRemoved", Short(removed.Name, 30)));
     }
 
     public void OpenWithExternalApp(ExternalApp app, MediaItem? item = null)
@@ -1244,18 +1310,18 @@ public sealed class AppStore
         if (item is null) return;
         if (string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
         {
-            Toast("这张图片没有本地文件路径，无法用外部程序打开");
+            Toast(Tr("toast.externalNoLocalPath"));
             return;
         }
-        string? error = ExternalAppBridge.Launch(app, item.FilePath);
+        string? error = ExternalAppBridge.Launch(app, item.FilePath, Localization);
         if (!string.IsNullOrEmpty(error)) Toast(error);
     }
 
     // ------------------------------------------------------------------ pickers / Android SAF
 
-    private static FilePickerFileType BuildImageFilter()
+    private FilePickerFileType BuildImageFilter()
     {
-        var filter = new FilePickerFileType("图片");
+        var filter = new FilePickerFileType(Tr("picker.images"));
         filter.MimeTypes.Add("image/*");
         foreach (var ext in FormatCatalog.AllExtensions) filter.Patterns.Add("*." + ext);
         return filter;
@@ -1271,13 +1337,13 @@ public sealed class AppStore
         {
             var picked = await pick().ConfigureAwait(false);
             if (picked is null) return;
-            var folderTitle = string.IsNullOrWhiteSpace(picked.FolderName) ? "文件夹" : picked.FolderName;
+            var folderTitle = string.IsNullOrWhiteSpace(picked.FolderName) ? Tr("title.folderFallback") : picked.FolderName;
             var items = BuildBrowserItems(picked, folderTitle);
             Post(() => _ = LoadItemsAsync(items, LibrarySource.Folder, folderTitle, null, enterFirst: true));
         }
         catch (Exception ex)
         {
-            Toast("打开文件夹失败：" + Short(ex.Message, 80));
+            Toast(Tr("toast.openFolderFailed", Short(ex.Message, 80)));
         }
     }
 
@@ -1327,7 +1393,7 @@ public sealed class AppStore
         }
         try
         {
-            var options = new FilePickerOptions { Title = "打开图片文件夹" };
+            var options = new FilePickerOptions { Title = Tr("picker.openFolderTitle") };
             var result = await platform.Files.PickFolderAsync(options).ConfigureAwait(false);
             if (result.Status == PickerStatus.Cancelled) return;
             if (result.IsOk && result.Value is { } folder)
@@ -1341,7 +1407,7 @@ public sealed class AppStore
                 // SAF tree folder (Android): enumerate through the platform storage abstraction.
                 var picked = new List<MediaItem>();
                 await CollectStorageFolderAsync(folder, picked, IncludeSubfolders.Peek(), 0, CancellationToken.None).ConfigureAwait(false);
-                string folderTitle = string.IsNullOrWhiteSpace(folder.Name) ? "文件夹" : folder.Name;
+                string folderTitle = string.IsNullOrWhiteSpace(folder.Name) ? Tr("title.folderFallback") : folder.Name;
                 Post(() => _ = LoadItemsAsync(picked, LibrarySource.Picked, folderTitle, null, enterFirst: true));
                 return;
             }
@@ -1351,11 +1417,11 @@ public sealed class AppStore
                 await OpenFilesPickerAsync(platform).ConfigureAwait(false);
                 return;
             }
-            if (result.Status == PickerStatus.Failed) Toast("打开文件夹失败：" + Short(result.Error?.Message ?? "", 80));
+            if (result.Status == PickerStatus.Failed) Toast(Tr("toast.openFolderFailed", Short(result.Error?.Message ?? "", 80)));
         }
         catch (Exception ex)
         {
-            Toast("打开文件夹失败：" + Short(ex.Message, 80));
+            Toast(Tr("toast.openFolderFailed", Short(ex.Message, 80)));
         }
     }
 
@@ -1363,14 +1429,14 @@ public sealed class AppStore
     {
         try
         {
-            var options = new FilePickerOptions { Title = "选择图片", AllowMultiple = true };
+            var options = new FilePickerOptions { Title = Tr("picker.chooseImagesTitle"), AllowMultiple = true };
             options.FileTypes.Add(BuildImageFilter());
             var result = await platform.Files.PickFilesAsync(options).ConfigureAwait(false);
             if (result.Status == PickerStatus.Cancelled) return;
             if (!result.IsOk || result.Value is null || result.Value.Count == 0)
             {
-                if (result.Status == PickerStatus.Unsupported) Toast("当前平台不支持文件选择器");
-                else if (result.Status == PickerStatus.Failed) Toast("选择图片失败：" + Short(result.Error?.Message ?? "", 80));
+                if (result.Status == PickerStatus.Unsupported) Toast(Tr("toast.pickerUnsupported"));
+                else if (result.Status == PickerStatus.Failed) Toast(Tr("toast.chooseImagesFailed", Short(result.Error?.Message ?? "", 80)));
                 return;
             }
             if (result.Value.Count == 1 && IsDesktopHost() && !string.IsNullOrWhiteSpace(result.Value[0].Path) && File.Exists(result.Value[0].Path))
@@ -1388,15 +1454,15 @@ public sealed class AppStore
                 }
                 items.Add(await CreatePickedItemAsync(file).ConfigureAwait(false));
             }
-            Post(() => _ = LoadItemsAsync(items, LibrarySource.Picked, "已选择", null, enterFirst: true));
+            Post(() => _ = LoadItemsAsync(items, LibrarySource.Picked, Tr("title.picked"), null, enterFirst: true));
         }
         catch (Exception ex)
         {
-            Toast("选择图片失败：" + Short(ex.Message, 80));
+            Toast(Tr("toast.chooseImagesFailed", Short(ex.Message, 80)));
         }
     }
 
-    private static async Task CollectStorageFolderAsync(StorageFolder folder, List<MediaItem> picked, bool includeSubfolders, int depth, CancellationToken ct)
+    private async Task CollectStorageFolderAsync(StorageFolder folder, List<MediaItem> picked, bool includeSubfolders, int depth, CancellationToken ct)
     {
         if (depth > 32 || picked.Count >= 20000) return;
         ct.ThrowIfCancellationRequested();
@@ -1423,11 +1489,11 @@ public sealed class AppStore
         }
     }
 
-    private static async Task<MediaItem> CreatePickedItemAsync(StorageFile file)
+    private async Task<MediaItem> CreatePickedItemAsync(StorageFile file)
     {
         long size = 0;
         try { size = await file.GetSizeAsync().ConfigureAwait(false); } catch { size = 0; }
-        var name = string.IsNullOrWhiteSpace(file.Name) ? "未命名图片" : file.Name;
+        var name = string.IsNullOrWhiteSpace(file.Name) ? Tr("item.unnamedImage") : file.Name;
         var ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
         var path = file.Path ?? "";
         bool realFile = false;
@@ -1452,7 +1518,7 @@ public sealed class AppStore
             Extension = ext,
             SizeBytes = Math.Max(0, size),
             ModifiedUtc = modified,
-            FolderName = "已选择",
+            FolderName = Tr("title.picked"),
             OpenReadAsync = async _ => await file.OpenReadAsync().ConfigureAwait(false),
             CanDelete = false,
         };
@@ -1698,11 +1764,11 @@ public sealed class AppStore
         var parts = new List<string>();
         if (result.WasDownscaled)
         {
-            if (upgraded) parts.Add($"已提升清晰度：{result.Width}×{result.Height}（仍受内存预算限制）");
-            else if (CanUpgrade(result)) parts.Add($"预览分辨率 {result.Width}×{result.Height}（放大时自动提升清晰度）");
-            else parts.Add($"已降采样到 {result.Width}×{result.Height}（受内存预算限制）");
+            if (upgraded) parts.Add(Tr("note.upgraded", result.Width, result.Height));
+            else if (CanUpgrade(result)) parts.Add(Tr("note.preview", result.Width, result.Height));
+            else parts.Add(Tr("note.downscaled", result.Width, result.Height));
         }
-        if (result.ToneMapped) parts.Add("HDR/浮点已色调映射到 SDR");
+        if (result.ToneMapped) parts.Add(Tr("note.toneMapped"));
         return string.Join(" · ", parts);
     }
 
@@ -1767,20 +1833,20 @@ public sealed class AppStore
         }
     }
 
-    private static string FriendlyError(MediaItem item, Exception ex)
+    private string FriendlyError(MediaItem item, Exception ex)
     {
         if (ex is NotSupportedException or PlatformNotSupportedException)
         {
             if (FormatCatalog.IdFromExtension(item.Extension) == "heif" || item.Extension is "heic" or "heif")
-                return CodecBootstrapper.HeifAvailable ? "此 HEIC 变体暂不支持（仅支持 HEVC 静态图）" : "HEIC 解码组件未启用";
-            return "当前版本不支持此图片格式";
+                return CodecBootstrapper.HeifAvailable ? Tr("codec.error.heifVariant") : Tr("codec.error.heifDisabled");
+            return Tr("codec.error.unsupportedFormat");
         }
-        if (ex is InvalidDataException) return "图片数据损坏或格式不受支持：" + Short(ex.Message, 140);
-        if (ex is FileNotFoundException or DirectoryNotFoundException) return "找不到文件，它可能已被移动或删除";
-        if (ex is UnauthorizedAccessException) return "没有读取该文件的权限";
-        if (ex is IOException) return "读取失败：" + Short(ex.Message, 100);
-        if (ex is OutOfMemoryException) return "图片过大，内存不足";
-        return "无法加载图片：" + Short(ex.Message, 120);
+        if (ex is InvalidDataException) return Tr("codec.error.corruptWithDetail", Short(ex.Message, 140));
+        if (ex is FileNotFoundException or DirectoryNotFoundException) return Tr("error.fileMoved");
+        if (ex is UnauthorizedAccessException) return Tr("error.noReadPermission");
+        if (ex is IOException) return Tr("codec.error.readFailed", Short(ex.Message, 100));
+        if (ex is OutOfMemoryException) return Tr("codec.error.outOfMemory");
+        return Tr("codec.error.openFailed", Short(ex.Message, 120));
     }
 
     private void StartAnimation(int docGen, MediaItem item)
@@ -1819,7 +1885,7 @@ public sealed class AppStore
                 {
                     if (agen != _animGen || docGen != _docGen) return;
                     IsAnimationPlaying.Value = false;
-                    Toast("动画播放中断：" + Short(ex.Message, 80));
+                    Toast(Tr("toast.animationInterrupted", Short(ex.Message, 80)));
                 });
             }
         }, ct);
@@ -1938,15 +2004,15 @@ public sealed class AppStore
     public void CopyImageAsync(PlatformServices platform, MediaItem? item = null)
     {
         item ??= Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
-        if (item is null) { Toast("没有可复制的图片"); return; }
+        if (item is null) { Toast(Tr("toast.noCopyableImage")); return; }
         var clipboard = platform.Clipboard;
         bool supportsImage = clipboard.IsSupported && (clipboard.SupportedFormats & ClipboardFormats.Image) != 0;
         if (!supportsImage)
         {
             if (clipboard.IsSupported && (clipboard.SupportedFormats & ClipboardFormats.Text) != 0 && !string.IsNullOrWhiteSpace(item.FilePath))
-                StartTextClipboardCopy(platform, item.FilePath!, "当前平台不支持复制图片，已复制文件路径");
+                StartTextClipboardCopy(platform, item.FilePath!, Tr("toast.copyImageUnsupportedPathCopied"));
             else
-                Toast("当前平台不支持复制图片");
+                Toast(Tr("toast.copyImageUnsupported"));
             return;
         }
 
@@ -1961,7 +2027,7 @@ public sealed class AppStore
                 snapshot = Bitmap.FromRgbaUnpremultiplied(rgba, new PixelSize(stageBmp.Width, stageBmp.Height));
             }
             catch { snapshot = null; }
-            if (snapshot is null) { Toast("复制图片失败"); return; }
+            if (snapshot is null) { Toast(Tr("toast.copyImageFailed")); return; }
             var snap = snapshot;
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BeginClipboardImageWrite(platform, snap, () => snap.Dispose(), tcs);
@@ -1985,7 +2051,7 @@ public sealed class AppStore
             var result = decoded;
             Post(() =>
             {
-                if (result is null) { Toast("无法读取图片"); return; }
+                if (result is null) { Toast(Tr("toast.cannotReadImage")); return; }
                 BeginClipboardImageWrite(platform, result.Bitmap, () => result.DisposeAll(), null);
             });
         });
@@ -1996,7 +2062,7 @@ public sealed class AppStore
         Task<bool> task;
         try { task = platform.Clipboard.SetImageAsync(bitmap); }
         catch { task = Task.FromResult(false); }
-        _ = CompleteClipboardTaskAsync(task, cleanup, "已复制图片到剪贴板", "复制图片失败：剪贴板不可用", tcs);
+        _ = CompleteClipboardTaskAsync(task, cleanup, Tr("toast.imageCopied"), Tr("toast.copyImageUnavailable"), tcs);
     }
 
     private async Task CompleteClipboardTaskAsync(Task<bool> task, Action? cleanup, string okText, string failText, TaskCompletionSource<bool>? tcs = null)
@@ -2017,7 +2083,7 @@ public sealed class AppStore
         Task<bool> task;
         try { task = platform.Clipboard.SetTextAsync(text); }
         catch { task = Task.FromResult(false); }
-        _ = CompleteClipboardTaskAsync(task, null, okText, "复制失败：剪贴板不可用");
+        _ = CompleteClipboardTaskAsync(task, null, okText, Tr("toast.copyFailedUnavailable"));
     }
 
     /// <summary>Copies the real file to the clipboard file list when supported, otherwise copies its path as text.</summary>
@@ -2025,12 +2091,12 @@ public sealed class AppStore
     {
         item ??= Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
         string? path = item?.FilePath;
-        if (string.IsNullOrWhiteSpace(path)) { Toast("这张图片没有本地文件路径"); return; }
+        if (string.IsNullOrWhiteSpace(path)) { Toast(Tr("toast.noLocalPathForCopy")); return; }
         var clipboard = platform.Clipboard;
-        if (!clipboard.IsSupported) { Toast("当前平台不支持剪贴板"); return; }
+        if (!clipboard.IsSupported) { Toast(Tr("toast.clipboardUnsupported")); return; }
         bool canFiles = (clipboard.SupportedFormats & ClipboardFormats.Files) != 0;
         bool canText = (clipboard.SupportedFormats & ClipboardFormats.Text) != 0;
-        if (!canFiles && !canText) { Toast("当前平台不支持复制文件"); return; }
+        if (!canFiles && !canText) { Toast(Tr("toast.copyFilesUnsupported")); return; }
         if (canFiles && File.Exists(path))
         {
             Task<StorageFile?> lookup;
@@ -2039,8 +2105,8 @@ public sealed class AppStore
             _ = CompleteFileCopyLookupAsync(platform, lookup, path!, canText);
             return;
         }
-        if (canText) StartTextClipboardCopy(platform, path!, "已复制文件路径");
-        else Toast("当前平台不支持复制文件");
+        if (canText) StartTextClipboardCopy(platform, path!, Tr("toast.filePathCopied"));
+        else Toast(Tr("toast.copyFilesUnsupported"));
     }
 
     private async Task CompleteFileCopyLookupAsync(PlatformServices platform, Task<StorageFile?> lookup, string path, bool textFallback)
@@ -2057,8 +2123,8 @@ public sealed class AppStore
                 catch { setTask = Task.FromResult(false); }
                 _ = CompleteFileWriteAsync(setTask, platform, path, textFallback);
             }
-            else if (textFallback) StartTextClipboardCopy(platform, path, "已复制文件路径");
-            else Toast("复制文件失败：找不到文件");
+            else if (textFallback) StartTextClipboardCopy(platform, path, Tr("toast.filePathCopied"));
+            else Toast(Tr("toast.copyFileNotFound"));
         });
     }
 
@@ -2069,9 +2135,9 @@ public sealed class AppStore
         catch { ok = false; }
         Post(() =>
         {
-            if (ok) { Toast("已复制文件到剪贴板"); return; }
-            if (textFallback) StartTextClipboardCopy(platform, path, "已复制文件路径");
-            else Toast("复制文件失败：剪贴板不可用");
+            if (ok) { Toast(Tr("toast.fileCopied")); return; }
+            if (textFallback) StartTextClipboardCopy(platform, path, Tr("toast.filePathCopied"));
+            else Toast(Tr("toast.copyFileUnavailable"));
         });
     }
 
@@ -2099,9 +2165,9 @@ public sealed class AppStore
         bool recycled = false;
         if (desktopPath && File.Exists(path))
         {
-            if (!RecycleBin.TryMoveToRecycleBin(path!, out var error))
+            if (!RecycleBin.TryMoveToRecycleBin(path!, out var error, Localization))
             {
-                Toast("无法移到回收站：" + Short(error ?? "", 60));
+                Toast(Tr("toast.trashFailed", Short(error ?? "", 60)));
                 return;
             }
             recycled = true;
@@ -2111,7 +2177,7 @@ public sealed class AppStore
         var entries = Entries.Peek().ToList();
         entries.RemoveAt(index);
         Entries.Value = entries.ToArray();
-        string message = recycled ? "已移到回收站" : desktopPath ? "文件已不存在，已从列表移除" : "已从列表移除";
+        string message = recycled ? Tr("toast.movedToTrash") : desktopPath ? Tr("toast.fileMissingRemoved") : Tr("toast.removedFromList");
 
         if (Screen.Peek() == AppScreen.Viewer)
         {
@@ -2163,7 +2229,7 @@ public sealed class AppStore
     public void StartSlideshowFrom(MediaItem? item)
     {
         var entries = Entries.Peek();
-        if (entries.Count == 0) { Toast("没有可播放的图片"); return; }
+        if (entries.Count == 0) { Toast(Tr("toast.noSlideshowImages")); return; }
         CloseContextMenu();
         int index = item is not null ? FindEntryIndex(item.Id) : -1;
         if (index < 0) index = Screen.Peek() == AppScreen.Viewer ? ActiveIndex.Peek() : FindEntryIndex(SelectedId.Peek());
@@ -2279,9 +2345,9 @@ public sealed class AppStore
 
     private void OpenBrowserDroppedPick(BrowserFolderPick pick)
     {
-        string title = string.IsNullOrWhiteSpace(pick.FolderName) ? "拖放" : pick.FolderName;
+        string title = string.IsNullOrWhiteSpace(pick.FolderName) ? Tr("title.drop") : pick.FolderName;
         var items = BuildBrowserItems(pick, title);
-        if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
+        if (items.Count == 0) { Toast(Tr("toast.dropNoImages")); return; }
         _ = LoadItemsAsync(items, LibrarySource.Folder, title, null, enterFirst: true);
     }
 
@@ -2327,7 +2393,7 @@ public sealed class AppStore
                 return;
             }
             string folder = Path.GetDirectoryName(files[0]) ?? "";
-            string folderName = "拖放打开";
+            string folderName = Tr("title.dropOpen");
             if (folder.Length > 0)
             {
                 string name = Path.GetFileName(folder);
@@ -2339,8 +2405,8 @@ public sealed class AppStore
                 try { items.Add(MediaItem.FromPath(file, folderName)); }
                 catch { }
             }
-            if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
-            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? "已打开" : $"已打开 {items.Count} 张图片", folder, enterFirst: items.Count == 1);
+            if (items.Count == 0) { Toast(Tr("toast.dropNoImages")); return; }
+            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? Tr("title.openedOne") : Localization.Plural("library.openedCount", items.Count), folder, enterFirst: items.Count == 1);
             return;
         }
         if (data.Files.Count > 0)
@@ -2348,8 +2414,8 @@ public sealed class AppStore
             _ = HandlePickedStorageFilesAsync(data);
             return;
         }
-        if (data.Uris.Count > 0) Toast("暂不支持打开网络链接，请拖放本地图片或文件夹");
-        else Toast("拖放的内容中没有可查看的图片");
+        if (data.Uris.Count > 0) Toast(Tr("toast.dropUriUnsupported"));
+        else Toast(Tr("toast.dropNoImages"));
     }
 
     private async Task HandlePickedStorageFilesAsync(DataTransfer data)
@@ -2362,8 +2428,8 @@ public sealed class AppStore
         catch { }
         Post(() =>
         {
-            if (items.Count == 0) { Toast("拖放的内容中没有可查看的图片"); return; }
-            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? "已打开" : $"已打开 {items.Count} 张图片", null, enterFirst: items.Count == 1);
+            if (items.Count == 0) { Toast(Tr("toast.dropNoImages")); return; }
+            _ = LoadItemsAsync(items, LibrarySource.Picked, items.Count == 1 ? Tr("title.openedOne") : Localization.Plural("library.openedCount", items.Count), null, enterFirst: items.Count == 1);
         });
     }
 

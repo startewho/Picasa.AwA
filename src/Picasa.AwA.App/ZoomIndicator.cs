@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -7,7 +8,7 @@ namespace Picasa.AwA.App;
 
 internal sealed class ZoomIndicator : Component
 {
-    private readonly State<string> _text = new("适应");
+    private readonly State<int> _zoomTick = new(0);
     private AppStore? _store;
     private StageController? _stage;
 
@@ -36,29 +37,31 @@ internal sealed class ZoomIndicator : Component
 
     private void Update(double percent, bool isFit)
     {
-        var pct = DisplayFormatting.ZoomPercentText(percent);
-        var next = isFit ? "适应 " + pct : pct;
-        if (_text.Value != next) _text.Value = next;
+        _zoomTick.Value++;
     }
 
     protected override Node Build()
     {
         _store = Use<AppStore>();
+        _ = _zoomTick.Value;
+        var stage = _store.Stage;
+        var pct = DisplayFormatting.ZoomPercentText(stage.ZoomPercent);
+        string label = stage.IsFitMode ? this.T("viewer.zoom.fit") + " " + pct : pct;
         var chip = new Div
         {
             Class = "zoom-chip",
             Role = Role.Button,
             TabIndex = 0,
-            AriaLabel = "切换适应窗口或实际像素",
+            AriaLabel = this.T("viewer.zoom.aria"),
             OnClick = _ =>
             {
-                var stage = _store?.Stage;
-                if (stage is null) return;
-                if (stage.ViewportWidth > 0 && stage.ViewportHeight > 0) stage.ToggleFitActual(stage.ViewportWidth / 2.0, stage.ViewportHeight / 2.0);
-                else stage.Fit();
+                var target = _store?.Stage;
+                if (target is null) return;
+                if (target.ViewportWidth > 0 && target.ViewportHeight > 0) target.ToggleFitActual(target.ViewportWidth / 2.0, target.ViewportHeight / 2.0);
+                else target.Fit();
             },
-            Children = [new Text(_text.Value)],
+            Children = [new Text(label)],
         };
-        return new Tooltip { Content = "点击切换 适应窗口 / 100%（双击舞台也可切换）", Children = [chip] };
+        return new Tooltip { Content = this.T("viewer.zoom.tooltip"), Children = [chip] };
     }
 }

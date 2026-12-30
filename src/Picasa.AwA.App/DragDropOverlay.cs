@@ -1,4 +1,5 @@
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.UI;
 
 namespace Picasa.AwA.App;
@@ -20,8 +21,8 @@ internal sealed class DragDropOverlay : Component
                     Children =
                     [
                         new Div { Class = "drop-icon", Children = [new Icon(ArcIcons.Image) { Size = "30px" }] },
-                        new Text("松开以打开") { Class = "drop-title" },
-                        new Text("支持拖放图片文件或整个文件夹") { Class = "drop-desc" },
+                        new Text(this.T("drop.release")) { Class = "drop-title" },
+                        new Text(this.T("drop.desc")) { Class = "drop-desc" },
                     ],
                 },
             ],

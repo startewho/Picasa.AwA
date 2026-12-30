@@ -6,7 +6,7 @@
     <AssemblyName>Picasa.AwA.Browser</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantGlobalization>false</InvariantGlobalization>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
     <!-- Required by the JSImport source generator for the folder picker interop. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

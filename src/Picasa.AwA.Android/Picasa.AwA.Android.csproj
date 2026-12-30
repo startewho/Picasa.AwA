@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- .NET 11 for Android 的 NativeAOT 运行时（Microsoft.Android.Runtime.NativeAOT.37）。 -->
     <TargetFramework>net11.0-android</TargetFramework>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantGlobalization>false</InvariantGlobalization>
     <OutputType>Exe</OutputType>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <ApplicationId>com.picasaawa.viewer</ApplicationId>

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -49,6 +50,7 @@ internal sealed class SettingsView : Component
     private const string AssociationSection = "associations";
     private const string ExternalAppsSection = "external";
     private const string BrowsingSection = "browsing";
+    private const string GeneralSection = "general";
 
     private readonly State<string> _section = new(AssociationSection);
     private readonly State<string> _filter = new("all");
@@ -121,10 +123,11 @@ internal sealed class SettingsView : Component
     {
         var children = new NodeList
         {
-            new Text("偏好设置") { Class = "settings-kicker" },
-            NavButton(AssociationSection, "文件关联", ArcIcons.FileImage, associationSupported ? associatedCount.ToString(CultureInfo.InvariantCulture) : "", section == AssociationSection),
-            NavButton(ExternalAppsSection, "用其他软件打开", ArcIcons.ExternalLink, apps.Count > 0 ? apps.Count.ToString(CultureInfo.InvariantCulture) : "", section == ExternalAppsSection),
-            NavButton(BrowsingSection, "浏览", ArcIcons.Folder, "", section == BrowsingSection),
+            new Text(this.T("settings.kicker")) { Class = "settings-kicker" },
+            NavButton(AssociationSection, this.T("settings.nav.associations"), ArcIcons.FileImage, associationSupported ? associatedCount.ToString(CultureInfo.InvariantCulture) : "", section == AssociationSection),
+            NavButton(ExternalAppsSection, this.T("settings.nav.external"), ArcIcons.ExternalLink, apps.Count > 0 ? apps.Count.ToString(CultureInfo.InvariantCulture) : "", section == ExternalAppsSection),
+            NavButton(BrowsingSection, this.T("settings.nav.browsing"), ArcIcons.Folder, "", section == BrowsingSection),
+            NavButton(GeneralSection, this.T("settings.nav.general"), ArcIcons.Globe, "", section == GeneralSection),
             new Div { Class = "settings-nav-spacer" },
         };
         if (Embedded)
@@ -138,7 +141,7 @@ internal sealed class SettingsView : Component
                 Children =
                 [
                     new Icon(ArcIcons.ArrowLeft) { Size = "17px" },
-                    new Text("返回") { Class = "settings-nav-label" },
+                    new Text(this.T("settings.nav.back")) { Class = "settings-nav-label" },
                 ],
             };
             children.Add(back);
@@ -182,24 +185,32 @@ internal sealed class SettingsView : Component
     {
         bool association = section == AssociationSection;
         bool browsing = section == BrowsingSection;
+        bool general = section == GeneralSection;
+        string title = association
+            ? this.T("settings.main.associations")
+            : browsing
+                ? this.T("settings.main.browsing")
+                : general ? this.T("settings.main.general") : this.T("settings.main.external");
         var head = new NodeList
         {
-            new Text(association ? "文件关联" : browsing ? "浏览" : "用其他软件打开") { Class = "settings-main-title" },
+            new Text(title) { Class = "settings-main-title" },
             new Div { Class = "topbar-spacer" },
         };
         if (association)
         {
             if (associationSupported)
-                head.Add(SettingsAction("默认应用设置", ArcIcons.ExternalLink, ButtonVariant.Ghost, () => store.OpenDefaultAppsSettings(), "settings-action-default-apps"));
+                head.Add(SettingsAction(this.T("settings.defaultApps"), ArcIcons.ExternalLink, ButtonVariant.Ghost, () => store.OpenDefaultAppsSettings(), "settings-action-default-apps"));
         }
-        else if (!browsing)
+        else if (!browsing && !general)
         {
-            head.Add(SettingsAction("添加程序", ArcIcons.Plus, ButtonVariant.Primary, () => OpenDialog(store, -1), "settings-action-add-app"));
+            head.Add(SettingsAction(this.T("settings.addApp"), ArcIcons.Plus, ButtonVariant.Primary, () => OpenDialog(store, -1), "settings-action-add-app"));
         }
         var mainHead = new Div { Class = "settings-main-head", Children = head };
         Node content = association
             ? BuildAssociationsSection(store, associated, associationSupported, associatedCount, totalExtensions)
-            : browsing ? BuildBrowsingSection(store) : BuildExternalAppsSection(store, apps);
+            : browsing
+                ? BuildBrowsingSection(store)
+                : general ? BuildGeneralSection(store) : BuildExternalAppsSection(store, apps);
         return new Div
         {
             Class = "settings-main",
@@ -235,7 +246,7 @@ internal sealed class SettingsView : Component
                     {
                         Class = "settings-empty",
                         Icon = ArcIcons.FileImage,
-                        Title = "仅 Windows 支持文件关联",
+                        Title = this.T("settings.assoc.windowsOnly"),
                     },
                 ],
             };
@@ -263,14 +274,14 @@ internal sealed class SettingsView : Component
                     Class = "assoc-summary-title",
                     Children =
                     [
-                        new Text("已关联") { Class = "assoc-summary-label" },
+                        new Text(this.T("settings.assoc.associated")) { Class = "assoc-summary-label" },
                         new Text(associatedCount.ToString(CultureInfo.InvariantCulture)) { Class = "assoc-summary-count" },
-                        new Text($"/ {totalExtensions} 个扩展名") { Class = "assoc-summary-label" },
+                        new Text(this.T("settings.assoc.ofExtensions", totalExtensions)) { Class = "assoc-summary-label" },
                     ],
                 },
                 new Div { Class = "topbar-spacer" },
-                SettingsAction("取消全部", ArcIcons.X, ButtonVariant.Secondary, () => store.SetAllFileAssociations(false), "settings-action-assoc-clear"),
-                SettingsAction("全部关联", ArcIcons.Check, ButtonVariant.Primary, () => store.SetAllFileAssociations(true), "settings-action-assoc-all"),
+                SettingsAction(this.T("settings.assoc.clearAll"), ArcIcons.X, ButtonVariant.Secondary, () => store.SetAllFileAssociations(false), "settings-action-assoc-clear"),
+                SettingsAction(this.T("settings.assoc.associateAll"), ArcIcons.Check, ButtonVariant.Primary, () => store.SetAllFileAssociations(true), "settings-action-assoc-all"),
             ],
         };
 
@@ -279,9 +290,9 @@ internal sealed class SettingsView : Component
             Class = "settings-filter",
             Options =
             [
-                new SegmentedOption("all", "全部", null!, true),
-                new SegmentedOption("on", "已关联", null!, true),
-                new SegmentedOption("off", "未关联", null!, true),
+                new SegmentedOption("all", this.T("settings.filter.all"), null!, true),
+                new SegmentedOption("on", this.T("settings.filter.on"), null!, true),
+                new SegmentedOption("off", this.T("settings.filter.off"), null!, true),
             ],
             Value = _filter.Value,
             OnValueChange = value => _filter.Value = value,
@@ -349,7 +360,7 @@ internal sealed class SettingsView : Component
             {
                 Class = "settings-empty",
                 Icon = ArcIcons.FileImage,
-                Title = _filter.Value == "on" ? "没有已关联的格式" : "没有未关联的格式",
+                Title = _filter.Value == "on" ? this.T("settings.assoc.noneOn") : this.T("settings.assoc.noneOff"),
             });
         }
         return new Div { Class = "settings-section", Children = sectionChildren };
@@ -372,8 +383,8 @@ internal sealed class SettingsView : Component
                     Class = "browse-setting-main",
                     Children =
                     [
-                        new Text("查看子文件夹") { Class = "browse-setting-title" },
-                        new Text("打开或拖入文件夹时包含子文件夹中的图片") { Class = "browse-setting-desc" },
+                        new Text(this.T("settings.browse.subfolders")) { Class = "browse-setting-title" },
+                        new Text(this.T("settings.browse.subfoldersDesc")) { Class = "browse-setting-desc" },
                     ],
                 },
                 new Switch
@@ -394,7 +405,7 @@ internal sealed class SettingsView : Component
         {
             capOptions.Add(new SegmentedOption(
                 mp.ToString(CultureInfo.InvariantCulture),
-                mp == 0 ? "自动" : $"{mp} MP",
+                mp == 0 ? this.T("settings.browse.auto") : $"{mp} MP",
                 null!,
                 true));
         }
@@ -418,8 +429,8 @@ internal sealed class SettingsView : Component
                             Class = "browse-setting-main",
                             Children =
                             [
-                                new Text("预览分辨率上限") { Class = "browse-setting-title" },
-                                new Text($"首帧解码像素上限，自动为 {AppLimits.PreviewPixels / 1_000_000} MP") { Class = "browse-setting-desc" },
+                                new Text(this.T("settings.browse.previewCap")) { Class = "browse-setting-title" },
+                                new Text(this.T("settings.browse.previewCapDesc", AppLimits.PreviewPixels / 1_000_000)) { Class = "browse-setting-desc" },
                             ],
                         },
                     ],
@@ -445,6 +456,55 @@ internal sealed class SettingsView : Component
         };
     }
 
+    private Node BuildGeneralSection(AppStore store)
+    {
+        var languageCard = new Card
+        {
+            Class = "browse-setting-card browse-preview-card browse-language-card",
+            Children =
+            [
+                new Div
+                {
+                    Class = "browse-preview-head",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "browse-setting-icon",
+                            Children = [new Icon(ArcIcons.Globe) { Size = "18px" }],
+                        },
+                        new Div
+                        {
+                            Class = "browse-setting-main",
+                            Children =
+                            [
+                                new Text(this.T("settings.general.language")) { Class = "browse-setting-title" },
+                                new Text(this.T("settings.general.languageDesc")) { Class = "browse-setting-desc" },
+                            ],
+                        },
+                    ],
+                },
+                new SegmentedControl
+                {
+                    Class = "settings-language",
+                    Options =
+                    [
+                        new SegmentedOption(AppLocalization.Chinese, this.T("settings.language.zh"), null!, true),
+                        new SegmentedOption(AppLocalization.English, this.T("settings.language.en"), null!, true),
+                    ],
+                    Value = store.Language.Value,
+                    OnValueChange = value => store.SetLanguage(value),
+                    Size = ControlSize.Small,
+                },
+            ],
+        };
+        return new Div
+        {
+            Class = "settings-section",
+            Children = [languageCard],
+        };
+    }
+
     private Node BuildExternalAppsSection(AppStore store, IReadOnlyList<ExternalApp> apps)
     {
         if (apps.Count == 0)
@@ -458,8 +518,8 @@ internal sealed class SettingsView : Component
                     {
                         Class = "settings-empty",
                         Icon = ArcIcons.ExternalLink,
-                        Title = "还没有配置程序",
-                        ActionLabel = "添加程序",
+                        Title = this.T("settings.external.emptyTitle"),
+                        ActionLabel = this.T("settings.addApp"),
                         OnAction = () => OpenDialog(store, -1),
                     },
                 ],
@@ -487,7 +547,7 @@ internal sealed class SettingsView : Component
                     Class = "arg-chip",
                     Children =
                     [
-                        new Text("参数：") { Class = "arg-chip-label" },
+                        new Text(this.T("settings.external.argsLabel")) { Class = "arg-chip-label" },
                         new Text(app.Arguments) { Class = "arg-chip-value" },
                     ],
                 });
@@ -539,7 +599,7 @@ internal sealed class SettingsView : Component
         bool editing = editIndex >= 0 && editIndex < apps.Count;
         var save = new ActionButton
         {
-            Label = "保存",
+            Label = this.T("settings.dialog.save"),
             Variant = ButtonVariant.Primary,
             Size = ControlSize.Small,
             Class = "settings-action-save-app",
@@ -563,7 +623,7 @@ internal sealed class SettingsView : Component
                 _dialogOpen.Value = false;
                 _editIndex.Value = -1;
             },
-            Children = [new Text("取消")],
+            Children = [new Text(this.T("settings.dialog.cancel"))],
         };
         var dialog = new Card
         {
@@ -576,7 +636,7 @@ internal sealed class SettingsView : Component
                     Children =
                     [
                         new Div { Class = "settings-dialog-icon", Children = [new Icon(ArcIcons.ExternalLink) { Size = "18px" }] },
-                        new Text(editing ? "编辑外部程序" : "添加外部程序") { Class = "settings-dialog-title" },
+                        new Text(editing ? this.T("settings.dialog.editTitle") : this.T("settings.dialog.addTitle")) { Class = "settings-dialog-title" },
                     ],
                 },
                 new Div
@@ -586,12 +646,12 @@ internal sealed class SettingsView : Component
                     [
                         new Field
                         {
-                            Label = "名称",
-                            Children = [InputField(_name, "名称", "settings-name-input")],
+                            Label = this.T("settings.dialog.name"),
+                            Children = [InputField(_name, this.T("settings.dialog.name"), "settings-name-input")],
                         },
                         new Field
                         {
-                            Label = "程序路径",
+                            Label = this.T("settings.dialog.path"),
                             Children =
                             [
                                 new Div
@@ -599,7 +659,7 @@ internal sealed class SettingsView : Component
                                     Class = "settings-path-row",
                                     Children =
                                     [
-                                        InputField(_path, "程序路径", "settings-path-input"),
+                                        InputField(_path, this.T("settings.dialog.path"), "settings-path-input"),
                                         new ArcButton
                                         {
                                             Variant = ButtonVariant.Secondary,
@@ -609,7 +669,7 @@ internal sealed class SettingsView : Component
                                             Children =
                                             [
                                                 new Icon(ArcIcons.FolderOpen) { Size = "15px" },
-                                                new Text("浏览…"),
+                                                new Text(this.T("settings.dialog.browse")),
                                             ],
                                         },
                                     ],
@@ -618,9 +678,9 @@ internal sealed class SettingsView : Component
                         },
                         new Field
                         {
-                            Label = "启动参数",
-                            Description = "使用 {file} 表示图片路径",
-                            Children = [InputField(_args, "可选，例如 --new-window {file}", "settings-args-input")],
+                            Label = this.T("settings.dialog.args"),
+                            Description = this.T("settings.dialog.argsDesc"),
+                            Children = [InputField(_args, this.T("settings.dialog.argsPlaceholder"), "settings-args-input")],
                         },
                     ],
                 },
@@ -705,8 +765,8 @@ internal sealed class SettingsView : Component
         if (platform is null || store is null) return;
         try
         {
-            var options = new FilePickerOptions { Title = "选择外部程序" };
-            var filter = new FilePickerFileType(OperatingSystem.IsWindows() ? "可执行程序" : "程序");
+            var options = new FilePickerOptions { Title = store.Localization.T("settings.picker.title") };
+            var filter = new FilePickerFileType(OperatingSystem.IsWindows() ? store.Localization.T("settings.picker.executable") : store.Localization.T("settings.picker.program"));
             if (OperatingSystem.IsWindows())
             {
                 filter.Patterns.Add("*.exe");
@@ -722,7 +782,7 @@ internal sealed class SettingsView : Component
             if (result.Status == PickerStatus.Cancelled) return;
             if (!result.IsOk || result.Value is null || result.Value.Count == 0)
             {
-                if (result.Status == PickerStatus.Unsupported) store.Post(() => store.Toast("当前平台不支持文件选择器"));
+                if (result.Status == PickerStatus.Unsupported) store.Post(() => store.Toast(store.Localization.T("settings.toast.pickerUnsupported")));
                 return;
             }
             string path = result.Value[0].Path ?? "";
@@ -737,7 +797,7 @@ internal sealed class SettingsView : Component
         }
         catch (Exception ex)
         {
-            store.Post(() => store.Toast("选择外部程序失败：" + ex.Message));
+            store.Post(() => store.Toast(store.Localization.T("settings.toast.pickerFailed", ex.Message)));
         }
     }
 }

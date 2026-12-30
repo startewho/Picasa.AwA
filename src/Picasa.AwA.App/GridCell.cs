@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AwA.Arc;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
@@ -99,7 +100,8 @@ internal sealed class GridCell : Component
 
     protected override Node Build()
     {
-        _store = Use<AppStore>();
+        var store = Use<AppStore>();
+        _store = store;
         var bmp = _bitmap.Value;
         var failed = _failed.Value;
         var entry = Entry;
@@ -129,7 +131,7 @@ internal sealed class GridCell : Component
         }
 
         var frameChildren = new NodeList { media };
-        var badge = BadgeFor(entry, failed);
+        var badge = BadgeFor(entry, failed, this, store);
         if (badge is not null)
         {
             frameChildren.Add(new Div
@@ -174,14 +176,14 @@ internal sealed class GridCell : Component
         return tile;
     }
 
-    private static (string Text, string Class)? BadgeFor(MediaEntry entry, bool failed)
+    private static (string Text, string Class)? BadgeFor(MediaEntry entry, bool failed, GridCell cell, AppStore store)
     {
-        if (entry.Error is not null || (failed && entry.Header is null)) return ("损坏", "tile-badge error");
+        if (entry.Error is not null || (failed && entry.Header is null)) return (cell.T("library.badge.broken"), "tile-badge error");
         var h = entry.Header;
         if (h is null) return null;
-        if (h.FrameKind == FrameKind.Animation) return ("动图", "tile-badge");
-        if (h.FrameKind == FrameKind.Pages) return (h.FrameCount + " 页", "tile-badge");
-        if (h.FrameKind == FrameKind.IconSizes) return (h.FrameCount + " 尺寸", "tile-badge");
+        if (h.FrameKind == FrameKind.Animation) return (cell.T("library.badge.animation"), "tile-badge");
+        if (h.FrameKind == FrameKind.Pages) return (store.Localization.Plural("library.badge.pages", h.FrameCount), "tile-badge");
+        if (h.FrameKind == FrameKind.IconSizes) return (store.Localization.Plural("library.badge.sizes", h.FrameCount), "tile-badge");
         if (h.IsHdr) return ("HDR", "tile-badge hdr");
         return null;
     }

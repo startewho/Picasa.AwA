@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 
@@ -25,7 +26,7 @@ internal sealed class LibraryTopBar : Component
                 {
                     Class = "search-input",
                     Value = store.SearchQuery.Value,
-                    Placeholder = "搜索文件名…",
+                    Placeholder = this.T("library.search.placeholder"),
                     InputType = "search",
                     AutoCorrect = "off",
                     AutoCapitalize = "off",
@@ -41,7 +42,7 @@ internal sealed class LibraryTopBar : Component
             Children =
             [
                 new TitleBarInset(),
-                Ui.IconButton(ArcIcons.Menu, "文件夹与图库", _ => store.SidebarOpen.Value = true, size: "20px", extraClass: "mobile-only"),
+                Ui.IconButton(ArcIcons.Menu, this.T("library.topbar.menu"), _ => store.SidebarOpen.Value = true, size: "20px", extraClass: "mobile-only"),
                 new Div
                 {
                     Class = "brand",
@@ -54,7 +55,7 @@ internal sealed class LibraryTopBar : Component
                             Children =
                             [
                                 new Text("Picasa.AwA") { Class = "brand-title" },
-                                new Text("照片查看器") { Class = "brand-subtitle" },
+                                new Text(this.T("library.topbar.subtitle")) { Class = "brand-subtitle" },
                             ],
                         },
                     ],
@@ -64,7 +65,7 @@ internal sealed class LibraryTopBar : Component
                     Class = "desktop-only",
                     Children =
                     [
-                        Ui.TextButton(filesFirst ? "选择图片" : "打开文件夹", filesFirst ? ArcIcons.FileImage : ArcIcons.FolderOpen, e =>
+                        Ui.TextButton(filesFirst ? this.T("library.topbar.chooseImages") : this.T("library.topbar.openFolder"), filesFirst ? ArcIcons.FileImage : ArcIcons.FolderOpen, e =>
                         {
                             if (filesFirst) _ = store.OpenFilesPickerAsync(platform);
                             else _ = store.OpenFolderPickerAsync(platform);
@@ -73,14 +74,14 @@ internal sealed class LibraryTopBar : Component
                 },
                 searchBox,
                 new Div { Class = "topbar-spacer" },
-                Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? "切换到暗色主题" : "切换到亮色主题", _ => store.ToggleTheme(), size: "18px"),
+                Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? this.T("common.toDarkTheme") : this.T("common.toLightTheme"), _ => store.ToggleTheme(), size: "18px"),
                 new Div
                 {
                     Class = "topbar-group desktop-only",
                     Children =
                     [
-                        Ui.IconButton(ArcIcons.FileImage, "选择图片文件", e => { _ = store.OpenFilesPickerAsync(platform); }),
-                        Ui.IconButton(ArcIcons.Settings, "设置", e => store.OpenSettings(), size: "18px"),
+                        Ui.IconButton(ArcIcons.FileImage, this.T("library.topbar.chooseFiles"), e => { _ = store.OpenFilesPickerAsync(platform); }),
+                        Ui.IconButton(ArcIcons.Settings, this.T("common.settings"), e => store.OpenSettings(), size: "18px"),
                     ],
                 },
                 new WindowControls(),

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using AwAUI.Localization;
 
 namespace Picasa.AwA.App;
 
@@ -15,17 +16,20 @@ internal static class RecycleBin
     public static bool IsDesktopFileSystem =>
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
 
-    public static bool TryMoveToRecycleBin(string path, out string? error)
+    internal static string T(LocalizationManager? localization, string key, params object?[] args) =>
+        localization?.T(key, args) ?? key;
+
+    public static bool TryMoveToRecycleBin(string path, out string? error, LocalizationManager? localization = null)
     {
         error = null;
-        if (string.IsNullOrWhiteSpace(path)) { error = "没有文件路径"; return false; }
+        if (string.IsNullOrWhiteSpace(path)) { error = T(localization, "recycle.noPath"); return false; }
         try
         {
-            if (!File.Exists(path)) { error = "文件不存在"; return false; }
-            if (OperatingSystem.IsWindows()) return MoveWindows(path, out error);
-            if (OperatingSystem.IsMacOS()) return MoveMac(path, out error);
-            if (OperatingSystem.IsLinux()) return MoveLinux(path, out error);
-            error = "当前平台不支持回收站";
+            if (!File.Exists(path)) { error = T(localization, "recycle.fileMissing"); return false; }
+            if (OperatingSystem.IsWindows()) return MoveWindows(path, out error, localization);
+            if (OperatingSystem.IsMacOS()) return MoveMac(path, out error, localization);
+            if (OperatingSystem.IsLinux()) return MoveLinux(path, out error, localization);
+            error = T(localization, "recycle.unsupported");
             return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
@@ -53,7 +57,7 @@ internal static class RecycleBin
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
 
-    private static bool MoveWindows(string path, out string? error)
+    private static bool MoveWindows(string path, out string? error, LocalizationManager? localization)
     {
         error = null;
         const uint FO_DELETE = 3;
@@ -87,7 +91,9 @@ internal static class RecycleBin
             };
             int result = SHFileOperationW(ref op);
             if (result == 0 && op.fAnyOperationsAborted == 0 && !File.Exists(full)) return true;
-            error = result != 0 ? "系统回收站操作失败（代码 " + result.ToString(CultureInfo.InvariantCulture) + "）" : "操作已取消";
+            error = result != 0
+                ? T(localization, "recycle.operationFailed", result.ToString(CultureInfo.InvariantCulture))
+                : T(localization, "recycle.cancelled");
             return false;
         }
         finally
@@ -98,27 +104,27 @@ internal static class RecycleBin
 
     // ------------------------------------------------------------------ macOS: ~/.Trash
 
-    private static bool MoveMac(string path, out string? error)
+    private static bool MoveMac(string path, out string? error, LocalizationManager? localization)
     {
         error = null;
         string? home = Environment.GetEnvironmentVariable("HOME");
         if (string.IsNullOrWhiteSpace(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(home)) { error = "找不到用户目录"; return false; }
+        if (string.IsNullOrWhiteSpace(home)) { error = T(localization, "recycle.noHome"); return false; }
         string trash = Path.Combine(home, ".Trash");
         try { Directory.CreateDirectory(trash); }
         catch (Exception ex) { error = ex.Message; return false; }
-        if (!TryMoveUnique(path, trash, out error)) return false;
+        if (!TryMoveUnique(path, trash, out error, localization)) return false;
         return true;
     }
 
     // ------------------------------------------------------------------ Linux: XDG trash spec
 
-    private static bool MoveLinux(string path, out string? error)
+    private static bool MoveLinux(string path, out string? error, LocalizationManager? localization)
     {
         error = null;
         string? home = Environment.GetEnvironmentVariable("HOME");
         if (string.IsNullOrWhiteSpace(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(home)) { error = "找不到用户目录"; return false; }
+        if (string.IsNullOrWhiteSpace(home)) { error = T(localization, "recycle.noHome"); return false; }
         string? xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
         string dataHome = !string.IsNullOrWhiteSpace(xdg) ? xdg! : Path.Combine(home, ".local", "share");
         string trash = Path.Combine(dataHome, "Trash");
@@ -133,7 +139,7 @@ internal static class RecycleBin
 
         string full = Path.GetFullPath(path);
         string name = Path.GetFileName(full);
-        if (string.IsNullOrEmpty(name)) { error = "无效文件名"; return false; }
+        if (string.IsNullOrEmpty(name)) { error = T(localization, "recycle.invalidName"); return false; }
 
         for (int n = 0; n < 1000; n++)
         {
@@ -172,7 +178,7 @@ internal static class RecycleBin
                 return false;
             }
         }
-        error = "回收站中同名文件过多";
+        error = T(localization, "recycle.tooManyDuplicates");
         return false;
     }
 
@@ -184,7 +190,7 @@ internal static class RecycleBin
         return string.Join("/", parts);
     }
 
-    private static bool TryMoveUnique(string path, string directory, out string? error)
+    private static bool TryMoveUnique(string path, string directory, out string? error, LocalizationManager? localization)
     {
         error = null;
         string name = Path.GetFileName(path);
@@ -204,7 +210,7 @@ internal static class RecycleBin
                 throw;
             }
         }
-        error = "回收站中同名文件过多";
+        error = T(localization, "recycle.tooManyDuplicates");
         return false;
     }
 

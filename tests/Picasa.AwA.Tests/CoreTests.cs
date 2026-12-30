@@ -99,5 +99,10 @@ public sealed class CoreTests
         Assert.Equal($"{previousYear}年1月7日", DisplayFormatting.DateGroupTitle(new DateTime(previousYear, 1, 7)));
         Assert.Equal("今天", DisplayFormatting.DateGroupTitle(DateTime.Today));
         Assert.Equal("昨天", DisplayFormatting.DateGroupTitle(DateTime.Today.AddDays(-1)));
+        Assert.Equal("Today", DisplayFormatting.DateGroupTitle(DateTime.Today, "en"));
+        Assert.Equal("Yesterday", DisplayFormatting.DateGroupTitle(DateTime.Today.AddDays(-1), "en"));
+        int previous = DateTime.Today.Year - 1;
+        Assert.Equal($"January 7, {previous}", DisplayFormatting.DateGroupTitle(new DateTime(previous, 1, 7), "en"));
+        Assert.Equal("Size unknown", DisplayFormatting.FileSize(-1, "en"));
     }
 }

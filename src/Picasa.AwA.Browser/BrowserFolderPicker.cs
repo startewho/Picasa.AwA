@@ -45,7 +45,7 @@ internal static partial class BrowserFolderPicker
     {
         await EnsureImportedAsync().ConfigureAwait(true);
         var payload = await PickFolderJs().ConfigureAwait(true);
-        return string.IsNullOrEmpty(payload) ? null : ParsePayload(payload, "已选择文件夹");
+        return string.IsNullOrEmpty(payload) ? null : ParsePayload(payload, "");
     }
 
     public static async Task<BrowserFolderPick?> TakeDroppedAsync()
@@ -53,8 +53,8 @@ internal static partial class BrowserFolderPicker
         await EnsureImportedAsync().ConfigureAwait(true);
         var payload = await TakeDroppedFilesJs().ConfigureAwait(true);
         if (string.IsNullOrEmpty(payload)) return null;
-        if (payload == "\u0001") return new BrowserFolderPick("拖放的文件", Array.Empty<BrowserPickedFile>());
-        return ParsePayload(payload, "拖放的文件");
+        if (payload == "\u0001") return new BrowserFolderPick("", Array.Empty<BrowserPickedFile>());
+        return ParsePayload(payload, "");
     }
 
     private static BrowserFolderPick ParsePayload(string payload, string fallbackFolderName)

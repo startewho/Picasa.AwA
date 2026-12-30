@@ -103,7 +103,7 @@ public sealed partial class ImageCodecService
     /// <summary>Builds downscaled display levels from a detached snapshot (call off the UI thread).</summary>
     public static IReadOnlyList<Bitmap> BuildDisplayLevels(Bitmap source) => BitmapPyramid.BuildLevels(source);
 
-    private static BitmapDecodeResult DecodeFrameToBitmapCore(ImageFrame frame, long maxPixels, bool buildDisplayLevels, CancellationToken ct)
+    private BitmapDecodeResult DecodeFrameToBitmapCore(ImageFrame frame, long maxPixels, bool buildDisplayLevels, CancellationToken ct)
     {
         var info = frame.Info;
         var swap = info.SwapsDimensions;
@@ -131,7 +131,7 @@ public sealed partial class ImageCodecService
             }
             bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
             var levels = buildDisplayLevels ? BitmapPyramid.BuildLevels(bmp) : Array.Empty<Bitmap>();
-            return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? "HDR/浮点已色调映射到 SDR" : null)
+            return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? Text("codec.note.toneMapped") : null)
             {
                 Levels = levels,
             };
@@ -251,9 +251,9 @@ public sealed partial class ImageCodecService
     {
         toneMapped = false;
         var (ow, oh) = options.GetOutputSize(frame.Info);
-        if (ow <= 0 || oh <= 0) throw new InvalidDataException("无效的图片输出尺寸。");
+        if (ow <= 0 || oh <= 0) throw new InvalidDataException("Invalid image output size.");
         long bytes = (long)ow * oh * 4;
-        if (bytes > int.MaxValue) throw new InvalidDataException("图片输出缓冲超过限制，请降低解码预算。");
+        if (bytes > int.MaxValue) throw new InvalidDataException("Image output buffer exceeds the limit; reduce the decode budget.");
 
         var bmp = new Bitmap(new PixelSize(ow, oh), AwAUI.Graphics.PixelFormat.Bgra8888);
         try

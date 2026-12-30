@@ -1,6 +1,7 @@
 using System;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 
@@ -47,7 +48,7 @@ internal static class SettingsWindowService
         bool light = store.IsLightTheme.Peek();
         var options = new WindowOptions
         {
-            Title = "设置 - Picasa.AwA",
+            Title = store.Localization.T("app.settingsWindowTitle"),
             Size = new Size(1060, 748),
             MinWidth = 760,
             MinHeight = 560,
@@ -99,11 +100,16 @@ internal sealed class SettingsWindowRoot : Component
     protected override Node Build()
     {
         bool light = _store.IsLightTheme.Value;
+        string title = this.T("app.settingsWindowTitle");
         UseEffect(() =>
         {
-            if (HostWindow is { } window) window.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
+            if (HostWindow is { } window)
+            {
+                window.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
+                window.Title = title;
+            }
             return (Action?)null;
-        }, light);
+        }, light, title);
         var content = new Div
         {
             Class = ClassValue.Cx("picasa-app settings-window-root", ("theme-light", light)),
@@ -115,7 +121,7 @@ internal sealed class SettingsWindowRoot : Component
                 new SettingsView(),
             ],
         };
-        return Provide(_store, content);
+        return Provide(_store, new LocalizationProvider { Manager = _store.Localization, Child = content });
     }
 
     private void OnRootKeyDown(KeyEvent e)
@@ -144,7 +150,7 @@ internal sealed class SettingsTitleBar : Component
                     Children =
                     [
                         new Text("Picasa.AwA") { Class = "settings-titlebar-brand" },
-                        new Text("/ 设置") { Class = "settings-titlebar-sub" },
+                        new Text(this.T("app.settingsTitlebarSub")) { Class = "settings-titlebar-sub" },
                     ],
                 },
                 new Div { Class = "topbar-spacer" },

@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -20,7 +21,7 @@ internal sealed class ViewerTopBar : Component
         bool playing = store.IsAnimationPlaying.Value;
         bool light = store.IsLightTheme.Value;
 
-        string name = "图片";
+        string name = this.T("viewer.untitled");
         string sub = "";
         bool fav = false;
         if (index >= 0 && index < entries.Count)
@@ -35,21 +36,21 @@ internal sealed class ViewerTopBar : Component
         bool isAnimation = header is { FrameKind: FrameKind.Animation, FrameCount: > 1 };
 
         var right = new NodeList();
-        right.Add(Ui.IconButton(ArcIcons.ZoomOut, "缩小", _ => store.Stage.ZoomBy(0.8), size: "17px", extraClass: "zoom-step"));
+        right.Add(Ui.IconButton(ArcIcons.ZoomOut, this.T("viewer.zoomOut"), _ => store.Stage.ZoomBy(0.8), size: "17px", extraClass: "zoom-step"));
         right.Add(new ZoomIndicator());
-        right.Add(Ui.IconButton(ArcIcons.ZoomIn, "放大", _ => store.Stage.ZoomBy(1.25), size: "17px", extraClass: "zoom-step"));
-        right.Add(Ui.TextButton("适应", null, _ => store.Stage.Fit(), "ghost small", extraClass: "desktop-only", tooltip: "适应窗口（0）"));
-        right.Add(Ui.TextButton("1:1", null, _ => store.Stage.ActualSize(), "ghost small", extraClass: "desktop-only", tooltip: "实际像素（1）"));
+        right.Add(Ui.IconButton(ArcIcons.ZoomIn, this.T("viewer.zoomIn"), _ => store.Stage.ZoomBy(1.25), size: "17px", extraClass: "zoom-step"));
+        right.Add(Ui.TextButton(this.T("viewer.fit"), null, _ => store.Stage.Fit(), "ghost small", extraClass: "desktop-only", tooltip: this.T("viewer.fitTooltip")));
+        right.Add(Ui.TextButton("1:1", null, _ => store.Stage.ActualSize(), "ghost small", extraClass: "desktop-only", tooltip: this.T("viewer.actualTooltip")));
         if (isAnimation)
         {
-            right.Add(Ui.IconButton(playing ? ArcIcons.Pause : ArcIcons.Play, playing ? "暂停动画" : "播放动画", _ => store.ToggleAnimationPlayback(), active: playing, size: "17px", tooltip: playing ? "暂停动画（空格）" : "播放动画（空格）"));
+            right.Add(Ui.IconButton(playing ? ArcIcons.Pause : ArcIcons.Play, playing ? this.T("viewer.pauseAnimation") : this.T("viewer.playAnimation"), _ => store.ToggleAnimationPlayback(), active: playing, size: "17px", tooltip: playing ? this.T("viewer.pauseAnimationTooltip") : this.T("viewer.playAnimationTooltip")));
         }
-        right.Add(Ui.IconButton(ArcIcons.Heart, fav ? "取消收藏" : "收藏", _ => store.ToggleFavoriteCurrent(), favorited: fav, size: "18px"));
-        right.Add(Ui.IconButton(ArcIcons.Play, "幻灯片播放", _ => store.StartSlideshow(), size: "18px", tooltip: "幻灯片播放（F5）"));
-        right.Add(Ui.IconButton(ArcIcons.Info, infoOpen ? "隐藏信息" : "图片信息", _ => store.ToggleInfo(), active: infoOpen, size: "18px", tooltip: "图片信息（I）"));
-        right.Add(Ui.IconButton(ArcIcons.Rows2, stripOpen ? "隐藏预览带" : "显示预览带", _ => store.FilmstripOpen.Value = !store.FilmstripOpen.Value, active: stripOpen, size: "18px", tooltip: "底部缩略图预览带（F）"));
-        right.Add(Ui.IconButton(ArcIcons.Settings, "设置", _ => store.OpenSettings(), size: "18px", extraClass: "desktop-only"));
-        right.Add(Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? "切换到暗色主题" : "切换到亮色主题", _ => store.ToggleTheme(), size: "18px"));
+        right.Add(Ui.IconButton(ArcIcons.Heart, fav ? this.T("viewer.unfavorite") : this.T("viewer.favorite"), _ => store.ToggleFavoriteCurrent(), favorited: fav, size: "18px"));
+        right.Add(Ui.IconButton(ArcIcons.Play, this.T("viewer.slideshow"), _ => store.StartSlideshow(), size: "18px", tooltip: this.T("viewer.slideshowTooltip")));
+        right.Add(Ui.IconButton(ArcIcons.Info, infoOpen ? this.T("viewer.hideInfo") : this.T("viewer.showInfo"), _ => store.ToggleInfo(), active: infoOpen, size: "18px", tooltip: this.T("viewer.infoTooltip")));
+        right.Add(Ui.IconButton(ArcIcons.Rows2, stripOpen ? this.T("viewer.hideFilmstrip") : this.T("viewer.showFilmstrip"), _ => store.FilmstripOpen.Value = !store.FilmstripOpen.Value, active: stripOpen, size: "18px", tooltip: this.T("viewer.filmstripTooltip")));
+        right.Add(Ui.IconButton(ArcIcons.Settings, this.T("common.settings"), _ => store.OpenSettings(), size: "18px", extraClass: "desktop-only"));
+        right.Add(Ui.IconButton(light ? ArcIcons.Moon : ArcIcons.Sun, light ? this.T("common.toDarkTheme") : this.T("common.toLightTheme"), _ => store.ToggleTheme(), size: "18px"));
 
         var bar = new Div
         {
@@ -62,12 +63,12 @@ internal sealed class ViewerTopBar : Component
                     Class = "back-btn",
                     Role = Role.Button,
                     TabIndex = 0,
-                    AriaLabel = "返回图库",
+                    AriaLabel = this.T("viewer.backLibraryAria"),
                     OnClick = _ => store.GoLibrary(),
                     Children =
                     [
                         new Icon(ArcIcons.ArrowLeft) { Size = "18px" },
-                        new Text("图库") { Class = "back-label" },
+                        new Text(this.T("viewer.backLibrary")) { Class = "back-label" },
                     ],
                 },
                 new Div

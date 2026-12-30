@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -25,10 +27,10 @@ internal sealed class LibrarySidebar : Component
 
         var children = new NodeList
         {
-            new Text("图库") { Class = "sidebar-title" },
-            SideItem(ArcIcons.Clock3, "最近查看", recentCount > 0 ? recentCount.ToString() : "", source == LibrarySource.Recent, () => _ = store.ShowRecentAsync()),
-            SideItem(ArcIcons.Heart, "收藏", favCount > 0 ? favCount.ToString() : "", source == LibrarySource.Favorites, () => _ = store.ShowFavoritesAsync()),
-            SideItem(ArcIcons.Folder, "当前文件夹", source == LibrarySource.Folder && count > 0 ? count.ToString() : "", source == LibrarySource.Folder, () =>
+            new Text(this.T("library.sidebar.title")) { Class = "sidebar-title" },
+            SideItem(ArcIcons.Clock3, this.T("library.sidebar.recent"), recentCount > 0 ? recentCount.ToString(CultureInfo.InvariantCulture) : "", source == LibrarySource.Recent, () => _ = store.ShowRecentAsync()),
+            SideItem(ArcIcons.Heart, this.T("library.sidebar.favorites"), favCount > 0 ? favCount.ToString(CultureInfo.InvariantCulture) : "", source == LibrarySource.Favorites, () => _ = store.ShowFavoritesAsync()),
+            SideItem(ArcIcons.Folder, this.T("library.sidebar.currentFolder"), source == LibrarySource.Folder && count > 0 ? count.ToString(CultureInfo.InvariantCulture) : "", source == LibrarySource.Folder, () =>
             {
                 if (folderPath is { Length: > 0 } p) _ = store.LoadFolderAsync(p, enterFirst: true);
             }),
@@ -37,12 +39,12 @@ internal sealed class LibrarySidebar : Component
         if (quick.Count > 0)
         {
             children.Add(new Div { Class = "side-divider" });
-            children.Add(new Text("常用位置") { Class = "sidebar-title" });
+            children.Add(new Text(this.T("library.sidebar.quickLocations")) { Class = "sidebar-title" });
             foreach (var q in quick)
             {
                 var path = q.Path;
                 bool active = source == LibrarySource.Folder && folderPath is not null && string.Equals(folderPath, path, StringComparison.OrdinalIgnoreCase);
-                children.Add(SideItem(ArcIcons.FolderOpen, q.Label, "", active, () => _ = store.LoadFolderAsync(path, enterFirst: true)));
+                children.Add(SideItem(ArcIcons.FolderOpen, this.T(q.LabelKey), "", active, () => _ = store.LoadFolderAsync(path, enterFirst: true)));
             }
         }
 
@@ -59,10 +61,10 @@ internal sealed class LibrarySidebar : Component
                 Children =
                 [
                     new Icon(ArcIcons.FolderOpen) { Size = "16px" },
-                    new Text("打开文件夹"),
+                    new Text(this.T("library.sidebar.openFolder")),
                 ],
             });
-            footer.Add(Ui.TextButton("选择图片文件", ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small", extraClass: "sidebar-file-btn"));
+            footer.Add(Ui.TextButton(this.T("library.sidebar.chooseFiles"), ArcIcons.FileImage, e => { _ = store.OpenFilesPickerAsync(platform); }, "ghost small", extraClass: "sidebar-file-btn"));
         }
         else
         {
@@ -75,13 +77,13 @@ internal sealed class LibrarySidebar : Component
                 Children =
                 [
                     new Icon(ArcIcons.FileImage) { Size = "16px" },
-                    new Text("选择图片"),
+                    new Text(this.T("library.sidebar.chooseImages")),
                 ],
             });
         }
         footer.Add(new Text(OperatingSystem.IsBrowser()
-            ? "图片只在浏览器本地解码，不会上传到服务器；关闭页面后记录不会保留。"
-            : "图片留在本机；缩略图缓存只保存在应用缓存目录。") { Class = "sidebar-hint" });
+            ? this.T("library.sidebar.browserHint")
+            : this.T("library.sidebar.localHint")) { Class = "sidebar-hint" });
         children.Add(new Div { Class = "sidebar-footer", Children = footer });
 
         return new Div

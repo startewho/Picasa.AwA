@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantGlobalization>false</InvariantGlobalization>
     <RootNamespace>Picasa.AwA.Desktop</RootNamespace>
     <AssemblyName>Picasa.AwA</AssemblyName>
     <ApplicationTitle>Picasa.AwA</ApplicationTitle>

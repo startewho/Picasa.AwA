@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AwAUI.Localization;
 using AwAUI.UI;
 using Picasa.AwA.Core;
 
@@ -56,20 +57,21 @@ internal sealed class ViewerStatusBar : Component
         {
             var item = entries[index].Item;
             children.Add(new Text(item.Name) { Class = "status-file" });
-            children.Add(new Text(FormatCatalog.NameOf(header?.FormatId ?? FormatCatalog.IdFromExtension(item.Extension))) { Class = "status-meta" });
-            if (item.SizeBytes > 0) children.Add(new Text(DisplayFormatting.FileSize(item.SizeBytes)) { Class = "status-meta hide-mobile" });
+            string formatId = header?.FormatId ?? FormatCatalog.IdFromExtension(item.Extension);
+            children.Add(new Text(formatId == "unknown" ? this.T("format.unknown") : FormatCatalog.NameOf(formatId)) { Class = "status-meta" });
+            if (item.SizeBytes > 0) children.Add(new Text(DisplayFormatting.FileSize(item.SizeBytes, store.Language.Value)) { Class = "status-meta hide-mobile" });
         }
         if (header is not null)
         {
             children.Add(new Text($"{header.Width}×{header.Height}") { Class = "status-meta hide-mobile" });
             if (header.IsHdr) children.Add(new Text("HDR") { Class = "status-accent" });
             if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1)
-                children.Add(new Text(playing ? "动画播放中" : "动画已暂停") { Class = "status-meta" });
+                children.Add(new Text(playing ? this.T("viewer.status.animationPlaying") : this.T("viewer.status.animationPaused")) { Class = "status-meta" });
         }
         children.Add(new Div { Class = "status-spacer" });
         if (phase == DocumentPhase.Loading)
         {
-            children.Add(new Text("正在解码…") { Class = "status-accent" });
+            children.Add(new Text(this.T("viewer.status.decoding")) { Class = "status-accent" });
         }
         else if (!string.IsNullOrEmpty(note))
         {
@@ -77,7 +79,7 @@ internal sealed class ViewerStatusBar : Component
         }
         else
         {
-            children.Add(new Text("滚轮/双指缩放 · 拖拽/惯性平移 · 右键菜单 · 双击适应/1:1") { Class = "status-meta desktop-only" });
+            children.Add(new Text(this.T("viewer.status.hint")) { Class = "status-meta desktop-only" });
         }
 
         return new Div { Class = "viewer-status", Children = children };

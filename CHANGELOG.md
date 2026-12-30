@@ -2,6 +2,15 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.22 多语言支持（中文 / English）与 AwAUI 最新依赖
+
+- **官方本地化管线**：新增 `AwAUI.Localization` 与 `AwAUI.Localization.Json` 依赖，`AppLocalization` 用 `LocalizationManager` + 内嵌 `Locales/zh-CN.json`、`Locales/en.json` 的 `JsonLocalizationSource` 构建目录；主窗口与独立设置窗口通过官方 `LocalizationProvider` 提供管理器，组件使用 `this.T(...)` / `this.Plural(...)`，`AppStore` 的后台错误、Toast 与 `ImageCodecService` 错误/备注通过本地化管理器生成。
+- **设置与持久化**：设置窗口新增“通用 → 界面语言”`SegmentedControl`（`settings-nav-general` / `settings-language`：中文、English），通过 `AppStore.SetLanguage` 即时更新 `LocalizationManager.CurrentCulture` 并触发界面响应式重建；写入 `lists.txt` `LANGUAGE\tzh-CN|en`，旧配置默认中文；设置窗口标题随语言同步更新。
+- **日期与数字**：`DisplayFormatting.DateGroupTitle` / `FileSize` 增加语言参数，英文日期分组使用英文星期/月份与 `Today`/`Yesterday`/`Earlier`；英文复数使用官方 `Plural`（如 `1 photo` / `2 photos`）。
+- **依赖更新**：AwAUI 系列 `0.3.16 → 0.3.32`（含 Imaging、Headless、Desktop/Browser/Android App、DevTools 等），AwAUI.Arc `0.3.6 → 0.3.11`，Sdcb.SimdCodecs 保持最新 `2.1.0`。为支持 CultureInfo 本地化，桌面/Android/浏览器取消 `InvariantGlobalization`，并在后台预热中文/英文文化数据。
+- **浏览器启动页**：`wwwroot/index.html` 按浏览器语言显示中文或英文加载/错误文案；浏览器文件夹/拖放缺失名称时交由 App 本地化默认标题。
+- **验证**：新增 `Localization_catalogs_support_chinese_and_english_and_culture_fallback`、`Language_switching_persists_and_updates_store_strings`、`Language_switch_reactively_updates_library_and_settings_ui` 测试，完整 60 个 xUnit 测试通过；Browser Release 构建通过。
+
 ## v0.21 冷启动速度优化
 
 - **窗口图标预渲染资源**：主窗口与设置窗口改用内嵌的 `assets/app-icon.png` / `assets/app-icon-64.png` 经 `AwAUI.Imaging.PngCodec` 解码（约 2ms），替代启动时程序化 3×3 超采样渲染（约 20–27ms）；资源不可用时仍回退 `AppIcon.CreateBitmap`，程序化实现继续用于 exe/Android 图标生成。

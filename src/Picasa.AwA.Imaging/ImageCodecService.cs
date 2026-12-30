@@ -21,7 +21,35 @@ public sealed partial class ImageCodecService
         public void Dispose() => Decoder.Dispose();
     }
 
-    private static async Task<SessionLease> OpenLeaseAsync(MediaItem item, CancellationToken ct)
+    private readonly Func<string, object?[], string>? _text;
+
+    public ImageCodecService(Func<string, object?[], string>? text = null) => _text = text;
+
+    private string Text(string key, params object?[] args) =>
+        _text is not null ? _text(key, args) : DefaultText(key, args);
+
+    private static string DefaultText(string key, object?[] args) => key switch
+    {
+        "format.unknown" => "Unknown format",
+        "codec.error.fileNotFound" => "Image file not found.",
+        "codec.error.heifVariant" => "This HEIC variant is not supported yet (only static HEVC images are supported)",
+        "codec.error.heifDisabled" => "HEIC decoding component is not enabled",
+        "codec.error.unsupportedFormat" => "This image format is not supported by this version",
+        "codec.error.corrupt" => "The image data is corrupted or the format is not supported",
+        "codec.error.corruptWithDetail" => string.Format(CultureInfo.InvariantCulture, "The image data is corrupted or the format is not supported: {0}", args),
+        "codec.error.decodeFailed" => string.Format(CultureInfo.InvariantCulture, "Unable to decode image data: {0}", args),
+        "codec.error.fileMissing" => "File not found",
+        "codec.error.noPermission" => "No read permission",
+        "codec.error.readFailed" => string.Format(CultureInfo.InvariantCulture, "Read failed: {0}", args),
+        "codec.error.outOfMemory" => "Image is too large (out of memory)",
+        "codec.error.openFailed" => string.Format(CultureInfo.InvariantCulture, "Unable to open: {0}", args),
+        "codec.note.toneMapped" => "HDR/float tone-mapped to SDR",
+        "codec.note.sceneReferred" => "Scene-referred float",
+        "codec.transfer.unspecified" => "Unspecified (displayed as sRGB)",
+        _ => key,
+    };
+
+    private async Task<SessionLease> OpenLeaseAsync(MediaItem item, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!string.IsNullOrEmpty(item.FilePath) && File.Exists(item.FilePath))
@@ -29,7 +57,7 @@ public sealed partial class ImageCodecService
             return new SessionLease(ImageDecoder.Open(item.FilePath));
         }
         if (item.OpenReadAsync is null)
-            throw new FileNotFoundException("找不到图片文件。", item.Location);
+            throw new FileNotFoundException(Text("codec.error.fileNotFound"), item.Location);
         var stream = await item.OpenReadAsync(ct).ConfigureAwait(false);
         try
         {
@@ -68,7 +96,7 @@ public sealed partial class ImageCodecService
         }
     }
 
-    private static ImageHeader BuildHeader(MediaItem item, ImageDecoder decoder, ImageFrame frame, ImageInfo info, bool readMetadata, out ExifInfo exif)
+    private ImageHeader BuildHeader(MediaItem item, ImageDecoder decoder, ImageFrame frame, ImageInfo info, bool readMetadata, out ExifInfo exif)
     {
         exif = ExifInfo.Empty;
         var formatId = FormatIdOf(decoder.Format);
@@ -114,7 +142,7 @@ public sealed partial class ImageCodecService
         var header = new ImageHeader
         {
             FormatId = formatId,
-            FormatName = FormatCatalog.NameOf(formatId),
+            FormatName = formatId == "unknown" ? Text("format.unknown") : FormatCatalog.NameOf(formatId),
             StoredWidth = info.Width,
             StoredHeight = info.Height,
             Width = width,
@@ -135,7 +163,7 @@ public sealed partial class ImageCodecService
             LoopCount = loopCount,
             DpiX = dpiX is > 0 and < 100000 ? dpiX : null,
             DpiY = dpiY is > 0 and < 100000 ? dpiY : null,
-            Note = info.ColorEncoding.Float == FloatSemantics.SceneReferred ? "Scene-referred float" : null,
+            Note = info.ColorEncoding.Float == FloatSemantics.SceneReferred ? Text("codec.note.sceneReferred") : null,
         };
         return header;
     }
@@ -241,34 +269,34 @@ public sealed partial class ImageCodecService
         _ => p.ToString(),
     };
 
-    private static string TransferText(TransferFunction t) => t switch
+    private string TransferText(TransferFunction t) => t switch
     {
         TransferFunction.Srgb => "sRGB",
         TransferFunction.Pq => "PQ (HDR)",
         TransferFunction.Hlg => "HLG (HDR)",
         TransferFunction.Linear => "Linear",
-        TransferFunction.Unspecified => "未指定 (按 sRGB 显示)",
+        TransferFunction.Unspecified => Text("codec.transfer.unspecified"),
         _ => t.ToString(),
     };
 
-    private static string FriendlyError(MediaItem item, Exception ex)
+    private string FriendlyError(MediaItem item, Exception ex)
     {
         if (ex is NotSupportedException or PlatformNotSupportedException)
         {
             if (FormatCatalog.IdFromExtension(item.Extension) == "heif" || item.Extension is "heic" or "heif")
-                return CodecBootstrapper.HeifAvailable ? "此 HEIC 变体暂不支持（仅支持 HEVC 静态图）" : "HEIC 解码组件未启用";
-            return "当前版本不支持此图片格式";
+                return CodecBootstrapper.HeifAvailable ? Text("codec.error.heifVariant") : Text("codec.error.heifDisabled");
+            return Text("codec.error.unsupportedFormat");
         }
         if (ex is InvalidDataException ide)
         {
             var msg = ide.Message;
-            return string.IsNullOrWhiteSpace(msg) ? "图片数据损坏或格式不受支持" : "图片数据无法解码：" + Shorten(msg, 120);
+            return string.IsNullOrWhiteSpace(msg) ? Text("codec.error.corrupt") : Text("codec.error.decodeFailed", Shorten(msg, 120));
         }
-        if (ex is FileNotFoundException or DirectoryNotFoundException) return "找不到文件";
-        if (ex is UnauthorizedAccessException) return "没有读取权限";
-        if (ex is IOException io) return "读取失败：" + Shorten(io.Message, 100);
-        if (ex is OutOfMemoryException) return "图片过大，内存不足";
-        return "无法打开：" + Shorten(ex.Message, 120);
+        if (ex is FileNotFoundException or DirectoryNotFoundException) return Text("codec.error.fileMissing");
+        if (ex is UnauthorizedAccessException) return Text("codec.error.noPermission");
+        if (ex is IOException io) return Text("codec.error.readFailed", Shorten(io.Message, 100));
+        if (ex is OutOfMemoryException) return Text("codec.error.outOfMemory");
+        return Text("codec.error.openFailed", Shorten(ex.Message, 120));
     }
 
     private static string Shorten(string s, int max) => s.Length <= max ? s : s[..max] + "…";
@@ -385,7 +413,7 @@ public sealed partial class ImageCodecService
                     WasDownscaled = sd > 1 || w != expectedW || h != expectedH,
                     ScaleDenominator = sd,
                     ToneMapped = toneMapped,
-                    Note = toneMapped ? "HDR/浮点已色调映射到 SDR" : null,
+                    Note = toneMapped ? Text("codec.note.toneMapped") : null,
                 };
             }
         }, ct).ConfigureAwait(false);
@@ -421,7 +449,7 @@ public sealed partial class ImageCodecService
         toneMapped = false;
         int w = image.Width, h = image.Height;
         long len = (long)w * h * 4;
-        if (len > int.MaxValue) throw new InvalidDataException("图片过大，无法分配输出缓冲。");
+        if (len > int.MaxValue) throw new InvalidDataException("Image is too large to allocate the output buffer.");
         var pixels = new byte[(int)len];
         bool ok = false;
         try

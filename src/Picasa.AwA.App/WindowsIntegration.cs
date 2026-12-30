@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using AwAUI.Localization;
 using Picasa.AwA.Core;
 
 namespace Picasa.AwA.App;
@@ -17,10 +18,10 @@ public static class ExternalAppBridge
     /// <summary>Test/headless hook: replaces the actual process launch. Returns an error message or null.</summary>
     internal static Func<ExternalApp, string, string?>? LaunchOverride { get; set; }
 
-    public static string? Launch(ExternalApp app, string filePath)
+    public static string? Launch(ExternalApp app, string filePath, LocalizationManager? localization = null)
     {
         if (LaunchOverride is not null) return LaunchOverride(app, filePath);
-        return LaunchProcess(app, filePath);
+        return LaunchProcess(app, filePath, localization);
     }
 
     internal static string BuildArguments(ExternalApp app, string filePath) =>
@@ -67,17 +68,20 @@ public static class ExternalAppBridge
         return sb.ToString().Trim();
     }
 
-    private static string? LaunchProcess(ExternalApp app, string filePath)
+    internal static string T(LocalizationManager? localization, string key, params object?[] args) =>
+        localization?.T(key, args) ?? key;
+
+    private static string? LaunchProcess(ExternalApp app, string filePath, LocalizationManager? localization)
     {
         if (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser())
-            return "当前平台不支持启动外部程序";
+            return T(localization, "external.unsupported");
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
-            return "图片文件不存在，无法用外部程序打开";
+            return T(localization, "external.fileMissing");
         string executable = Environment.ExpandEnvironmentVariables(app.ExecutablePath ?? "").Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(executable))
-            return "未配置外部程序路径";
+            return T(localization, "external.pathEmpty");
         if ((Path.IsPathRooted(executable) || executable.Contains('/') || executable.Contains('\\')) && !File.Exists(executable))
-            return "找不到外部程序：" + executable;
+            return T(localization, "external.notFound", executable);
         try
         {
             var info = new ProcessStartInfo
@@ -96,7 +100,7 @@ public static class ExternalAppBridge
         }
         catch (Exception ex)
         {
-            return "无法启动 " + app.Name + "：" + ex.Message;
+            return T(localization, "external.launchFailed", app.Name, ex.Message);
         }
     }
 }
@@ -122,13 +126,13 @@ public static class FileAssociationBridge
         catch { return Array.Empty<string>(); }
     }
 
-    public static string? SetAssociated(string extension, bool associate)
+    public static string? SetAssociated(string extension, bool associate, LocalizationManager? localization = null)
     {
         try
         {
             if (SetOverride is not null) return SetOverride(extension, associate);
-            if (!IsSupported) return "仅支持 Windows 桌面版";
-            WindowsFileAssociations.SetAssociated(extension, associate);
+            if (!IsSupported) return ExternalAppBridge.T(localization, "assoc.windowsOnlyBridge");
+            WindowsFileAssociations.SetAssociated(extension, associate, localization);
             return null;
         }
         catch (Exception ex)
@@ -137,12 +141,12 @@ public static class FileAssociationBridge
         }
     }
 
-    public static string? OpenDefaultApps()
+    public static string? OpenDefaultApps(LocalizationManager? localization = null)
     {
         try
         {
             if (OpenDefaultAppsOverride is not null) { OpenDefaultAppsOverride(); return null; }
-            if (!IsSupported) return "仅支持 Windows 桌面版";
+            if (!IsSupported) return ExternalAppBridge.T(localization, "assoc.windowsOnlyBridge");
             WindowsFileAssociations.OpenDefaultApps();
             return null;
         }
@@ -192,55 +196,55 @@ internal static class WindowsFileAssociations
     [DllImport("shell32.dll", ExactSpelling = true)]
     private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
-    public static string ExecutablePath()
+    public static string ExecutablePath(LocalizationManager? localization = null)
     {
         string? path = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(path))
             path = Process.GetCurrentProcess().MainModule?.FileName;
         if (string.IsNullOrWhiteSpace(path))
-            throw new InvalidOperationException("无法确定当前程序路径");
+            throw new InvalidOperationException(ExternalAppBridge.T(localization, "assoc.noExecutablePath"));
         return path!;
     }
 
-    public static void SetAssociated(string extension, bool associate)
+    public static void SetAssociated(string extension, bool associate, LocalizationManager? localization = null)
     {
         string ext = extension.Trim().TrimStart('.').ToLowerInvariant();
         if (!FormatCatalog.IsKnownExtension(ext))
-            throw new ArgumentException("不支持的图片扩展名：" + extension);
-        if (associate) Associate(ext);
-        else Unassociate(ext);
+            throw new ArgumentException(ExternalAppBridge.T(localization, "assoc.unsupportedExtension", extension));
+        if (associate) Associate(ext, localization);
+        else Unassociate(ext, localization);
         SHChangeNotify(ShcneAssocChanged, 0, IntPtr.Zero, IntPtr.Zero);
     }
 
-    private static void Associate(string ext)
+    private static void Associate(string ext, LocalizationManager? localization)
     {
-        string exe = ExecutablePath();
+        string exe = ExecutablePath(localization);
         string quotedExe = "\"" + exe + "\"";
         string dot = "." + ext;
-        SetString(ProgIdKey, null, "Picasa.AwA 图片");
-        SetString(ProgIdKey + @"\DefaultIcon", null, quotedExe + ",0");
-        SetString(ProgIdKey + @"\shell\open\command", null, quotedExe + " \"%1\"");
-        SetString(@"Software\Classes\" + dot, null, ProgId);
-        SetString(@"Software\Classes\" + dot + @"\OpenWithProgids", ProgId, "");
+        SetString(ProgIdKey, null, ExternalAppBridge.T(localization, "assoc.progIdDescription"), localization);
+        SetString(ProgIdKey + @"\DefaultIcon", null, quotedExe + ",0", localization);
+        SetString(ProgIdKey + @"\shell\open\command", null, quotedExe + " \"%1\"", localization);
+        SetString(@"Software\Classes\" + dot, null, ProgId, localization);
+        SetString(@"Software\Classes\" + dot + @"\OpenWithProgids", ProgId, "", localization);
         // Explorer also reads the per-extension OpenWithProgids list under FileExts.
-        SetString(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + dot + @"\OpenWithProgids", ProgId, "");
-        SetString(AppKey, "InstallPath", Path.GetDirectoryName(exe) ?? "");
-        SetString(CapabilitiesKey, "ApplicationName", "Picasa.AwA");
-        SetString(CapabilitiesKey, "ApplicationDescription", "轻量快速看图与图片管理工具");
-        SetString(CapabilitiesKey, "ApplicationIcon", quotedExe + ",0");
-        SetString(CapabilitiesKey + @"\FileAssociations", dot, ProgId);
-        SetString(@"Software\RegisteredApplications", "Picasa.AwA", CapabilitiesKey);
+        SetString(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + dot + @"\OpenWithProgids", ProgId, "", localization);
+        SetString(AppKey, "InstallPath", Path.GetDirectoryName(exe) ?? "", localization);
+        SetString(CapabilitiesKey, "ApplicationName", "Picasa.AwA", localization);
+        SetString(CapabilitiesKey, "ApplicationDescription", ExternalAppBridge.T(localization, "assoc.appDescription"), localization);
+        SetString(CapabilitiesKey, "ApplicationIcon", quotedExe + ",0", localization);
+        SetString(CapabilitiesKey + @"\FileAssociations", dot, ProgId, localization);
+        SetString(@"Software\RegisteredApplications", "Picasa.AwA", CapabilitiesKey, localization);
     }
 
-    private static void Unassociate(string ext)
+    private static void Unassociate(string ext, LocalizationManager? localization)
     {
         string dot = "." + ext;
         string extKey = @"Software\Classes\" + dot;
-        if (string.Equals(GetString(extKey, null), ProgId, StringComparison.OrdinalIgnoreCase))
-            DeleteValue(extKey, null);
-        DeleteValue(extKey + @"\OpenWithProgids", ProgId);
-        DeleteValue(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + dot + @"\OpenWithProgids", ProgId);
-        DeleteValue(CapabilitiesKey + @"\FileAssociations", dot);
+        if (string.Equals(GetString(extKey, null, localization), ProgId, StringComparison.OrdinalIgnoreCase))
+            DeleteValue(extKey, null, localization);
+        DeleteValue(extKey + @"\OpenWithProgids", ProgId, localization);
+        DeleteValue(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + dot + @"\OpenWithProgids", ProgId, localization);
+        DeleteValue(CapabilitiesKey + @"\FileAssociations", dot, localization);
     }
 
     public static IReadOnlyList<string> GetAssociated()
@@ -252,7 +256,7 @@ internal static class WindowsFileAssociations
             if (ext.Length == 0) continue;
             try
             {
-                if (string.Equals(GetString(@"Software\Classes\." + ext, null), ProgId, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(GetString(@"Software\Classes\." + ext, null, null), ProgId, StringComparison.OrdinalIgnoreCase))
                     list.Add(ext);
             }
             catch { }
@@ -271,19 +275,19 @@ internal static class WindowsFileAssociations
         using var process = Process.Start(info);
     }
 
-    public static void SetString(string subKey, string? valueName, string value)
+    public static void SetString(string subKey, string? valueName, string value, LocalizationManager? localization = null)
     {
         byte[] data = Encoding.Unicode.GetBytes(value + "\0");
-        SetRaw(subKey, valueName, RegSz, data);
+        SetRaw(subKey, valueName, RegSz, data, localization);
     }
 
-    private static void SetRaw(string subKey, string? valueName, int valueType, byte[] data)
+    private static void SetRaw(string subKey, string? valueName, int valueType, byte[] data, LocalizationManager? localization)
     {
-        IntPtr hKey = CreateKeyPath(subKey);
+        IntPtr hKey = CreateKeyPath(subKey, localization);
         try
         {
             int result = RegSetValueExW(hKey, valueName, 0, valueType, data, data.Length);
-            if (result != 0) throw new IOException("写入注册表失败（错误 " + result + "）");
+            if (result != 0) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryWriteFailed", result));
         }
         finally
         {
@@ -291,16 +295,16 @@ internal static class WindowsFileAssociations
         }
     }
 
-    private static void DeleteValue(string subKey, string? valueName)
+    private static void DeleteValue(string subKey, string? valueName, LocalizationManager? localization)
     {
         int open = RegOpenKeyExW(HKeyCurrentUser, subKey, 0, KeyAllAccess, out IntPtr hKey);
         if (open == ErrorFileNotFound) return;
-        if (open != 0) throw new IOException("打开注册表项失败（错误 " + open + "）");
+        if (open != 0) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryOpenFailed", open));
         try
         {
             int result = RegDeleteValueW(hKey, valueName);
             if (result != 0 && result != ErrorFileNotFound)
-                throw new IOException("删除注册表值失败（错误 " + result + "）");
+                throw new IOException(ExternalAppBridge.T(localization, "assoc.registryDeleteFailed", result));
         }
         finally
         {
@@ -308,22 +312,22 @@ internal static class WindowsFileAssociations
         }
     }
 
-    private static string? GetString(string subKey, string? valueName)
+    private static string? GetString(string subKey, string? valueName, LocalizationManager? localization)
     {
         int open = RegOpenKeyExW(HKeyCurrentUser, subKey, 0, KeyRead, out IntPtr hKey);
         if (open == ErrorFileNotFound) return null;
-        if (open != 0) throw new IOException("打开注册表项失败（错误 " + open + "）");
+        if (open != 0) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryOpenFailed", open));
         try
         {
             int size = 0;
             int result = RegQueryValueExW(hKey, valueName, IntPtr.Zero, out _, null, ref size);
             if (result == ErrorFileNotFound) return null;
             if (result != 0 && result != ErrorMoreData)
-                throw new IOException("读取注册表值失败（错误 " + result + "）");
+                throw new IOException(ExternalAppBridge.T(localization, "assoc.registryReadFailed", result));
             if (size <= 0) return "";
             byte[] data = new byte[size];
             result = RegQueryValueExW(hKey, valueName, IntPtr.Zero, out _, data, ref size);
-            if (result != 0) throw new IOException("读取注册表值失败（错误 " + result + "）");
+            if (result != 0) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryReadFailed", result));
             string value = Encoding.Unicode.GetString(data, 0, Math.Min(size, data.Length));
             int nul = value.IndexOf('\0');
             if (nul >= 0) value = value[..nul];
@@ -335,7 +339,7 @@ internal static class WindowsFileAssociations
         }
     }
 
-    private static IntPtr CreateKeyPath(string path)
+    private static IntPtr CreateKeyPath(string path, LocalizationManager? localization)
     {
         string[] parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         IntPtr current = HKeyCurrentUser;
@@ -345,12 +349,12 @@ internal static class WindowsFileAssociations
             foreach (string part in parts)
             {
                 int result = RegCreateKeyExW(current, part, 0, null, 0, KeyAllAccess, IntPtr.Zero, out IntPtr next, out _);
-                if (result != 0) throw new IOException("创建注册表项失败（错误 " + result + "）");
+                if (result != 0) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryCreateFailed", result));
                 if (owned) RegCloseKey(current);
                 current = next;
                 owned = true;
             }
-            if (!owned) throw new IOException("注册表路径为空");
+            if (!owned) throw new IOException(ExternalAppBridge.T(localization, "assoc.registryPathEmpty"));
             return current;
         }
         catch

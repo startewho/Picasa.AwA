@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Picasa.AwA.Core;
@@ -114,8 +115,8 @@ internal sealed class LibraryGrid : Component
                         Children =
                         [
                             new Icon(ArcIcons.Search) { Size = "28px" },
-                            new Text(query.Length > 0 ? "没有匹配的图片" : "这里还没有图片"),
-                            new Text(query.Length > 0 ? "换个关键词试试，或清空顶部搜索框。" : "") { Class = "library-meta" },
+                            new Text(query.Length > 0 ? this.T("library.grid.noMatch") : this.T("library.grid.empty")),
+                            new Text(query.Length > 0 ? this.T("library.grid.searchHint") : "") { Class = "library-meta" },
                         ],
                     },
                 ],
@@ -163,7 +164,7 @@ internal sealed class LibraryGrid : Component
                     Children =
                     [
                         new Text(g.Title),
-                        new Text(g.Items.Count + " 张") { Class = "grid-group-count" },
+                        new Text(this.Plural("library.grid.photoCount", g.Items.Count)) { Class = "grid-group-count" },
                     ],
                 });
                 for (int r = firstRow; r <= lastRow; r++)
@@ -239,10 +240,11 @@ internal sealed class LibraryGrid : Component
         return list;
     }
 
-    private static List<Group> BuildGroups(List<MediaEntry> entries, FolderSort sort, string query)
+    private List<Group> BuildGroups(List<MediaEntry> entries, FolderSort sort, string query)
     {
         var groups = new List<Group>();
         if (entries.Count == 0) return groups;
+        string language = _store?.Language.Value ?? AppLocalization.DefaultLanguage;
         if (sort == FolderSort.DateNewest)
         {
             Group? current = null;
@@ -253,7 +255,7 @@ internal sealed class LibraryGrid : Component
                 var local = e.Item.ModifiedUtc.Year < 2000 ? DateTime.MinValue : e.Item.ModifiedUtc.ToLocalTime();
                 if (!hasDate || local.Date != currentDate.ToDateTime(TimeOnly.MinValue))
                 {
-                    current = new Group { Title = local == DateTime.MinValue ? "更早" : DisplayFormatting.DateGroupTitle(local) };
+                    current = new Group { Title = local == DateTime.MinValue ? this.T("library.grid.earlier") : DisplayFormatting.DateGroupTitle(local, language) };
                     groups.Add(current);
                     currentDate = local == DateTime.MinValue ? DateOnly.MinValue : DateOnly.FromDateTime(local);
                     hasDate = true;
@@ -265,11 +267,11 @@ internal sealed class LibraryGrid : Component
         {
             var g = new Group
             {
-                Title = query.Length > 0 ? "搜索结果" : sort switch
+                Title = query.Length > 0 ? this.T("library.grid.searchResults") : sort switch
                 {
-                    FolderSort.Name => "按文件名排列",
-                    FolderSort.SizeLargest => "按文件大小排列",
-                    _ => "按格式排列",
+                    FolderSort.Name => this.T("library.grid.byName"),
+                    FolderSort.SizeLargest => this.T("library.grid.bySize"),
+                    _ => this.T("library.grid.byType"),
                 },
             };
             g.Items.AddRange(entries);

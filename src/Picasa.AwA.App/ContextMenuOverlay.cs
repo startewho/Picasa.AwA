@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -26,7 +27,7 @@ internal sealed class ContextMenuOverlay : Component
 
     private static MenuSpec Separator() => new("", null, null, "-", null);
 
-    private static void AppendExternalAppItems(
+    private void AppendExternalAppItems(
         List<MenuSpec> items,
         AppStore store,
         MediaItem item,
@@ -35,14 +36,14 @@ internal sealed class ContextMenuOverlay : Component
         items.Add(Separator());
         if (apps.Count == 0)
         {
-            items.Add(new("用其他软件打开…", ArcIcons.ExternalLink, null, "open-with-settings", store.OpenSettings));
+            items.Add(new(this.T("context.openWithSettings"), ArcIcons.ExternalLink, null, "open-with-settings", store.OpenSettings));
             return;
         }
         for (int i = 0; i < apps.Count; i++)
         {
             var app = apps[i];
             items.Add(new(
-                $"用 {app.Name} 打开",
+                this.T("context.openWithApp", ("name", app.Name)),
                 ArcIcons.ExternalLink,
                 null,
                 "open-with-" + i.ToString(CultureInfo.InvariantCulture),
@@ -68,57 +69,57 @@ internal sealed class ContextMenuOverlay : Component
             int index = store.FindEntryIndex(item.Id);
             bool active = viewer && store.ActiveIndex.Value == index;
             if (slideshow && active)
-                items.Add(new("退出幻灯片", ArcIcons.X, "Esc", "exit-slideshow", store.StopSlideshow));
+                items.Add(new(this.T("context.exitSlideshow"), ArcIcons.X, "Esc", "exit-slideshow", store.StopSlideshow));
             else if (!viewer && index >= 0)
-                items.Add(new("查看", ArcIcons.Expand, "Enter", "view", () => store.EnterViewer(index)));
+                items.Add(new(this.T("context.view"), ArcIcons.Expand, "Enter", "view", () => store.EnterViewer(index)));
             else if (viewer && !active && index >= 0)
-                items.Add(new("查看这张", ArcIcons.Expand, null, "view", () => _ = store.SelectIndexAsync(index, force: true)));
+                items.Add(new(this.T("context.viewThis"), ArcIcons.Expand, null, "view", () => _ = store.SelectIndexAsync(index, force: true)));
 
             if (!(slideshow && active))
-                items.Add(new("幻灯片播放", ArcIcons.Play, "F5", "slideshow", () => store.StartSlideshowFrom(item)));
+                items.Add(new(this.T("context.slideshow"), ArcIcons.Play, "F5", "slideshow", () => store.StartSlideshowFrom(item)));
 
             items.Add(Separator());
-            items.Add(new("复制图片", ArcIcons.Copy, "Ctrl+C", "copy-image", () => store.CopyImageAsync(platform, item)));
+            items.Add(new(this.T("context.copyImage"), ArcIcons.Copy, "Ctrl+C", "copy-image", () => store.CopyImageAsync(platform, item)));
             if (!string.IsNullOrWhiteSpace(item.FilePath))
             {
                 bool canFiles = RecycleBin.IsDesktopFileSystem && (platform.Clipboard.SupportedFormats & ClipboardFormats.Files) != 0;
-                items.Add(new(canFiles ? "复制文件" : "复制文件路径", ArcIcons.Copy, null, "copy-file", () => store.CopyFileAsync(platform, item)));
+                items.Add(new(canFiles ? this.T("context.copyFile") : this.T("context.copyFilePath"), ArcIcons.Copy, null, "copy-file", () => store.CopyFileAsync(platform, item)));
             }
             bool fav = store.IsFavorite(item);
-            items.Add(new(fav ? "取消收藏" : "收藏", ArcIcons.Heart, null, "favorite", () => store.ToggleFavorite(item)));
+            items.Add(new(fav ? this.T("context.unfavorite") : this.T("context.favorite"), ArcIcons.Heart, null, "favorite", () => store.ToggleFavorite(item)));
             if (!string.IsNullOrWhiteSpace(item.FilePath))
                 AppendExternalAppItems(items, store, item, externalApps);
             items.Add(Separator());
             bool canRecycle = store.CanRecycleItem(item);
-            items.Add(new(canRecycle ? "移到回收站" : "从列表移除", ArcIcons.Trash2, "Delete", "delete", () => store.DeleteItem(item), Danger: true));
+            items.Add(new(canRecycle ? this.T("context.moveToTrash") : this.T("context.removeFromList"), ArcIcons.Trash2, "Delete", "delete", () => store.DeleteItem(item), Danger: true));
         }
         else if (request.Kind == ContextMenuKind.ViewerBackground)
         {
             var entries = store.Entries.Value;
             int active = store.ActiveIndex.Value;
             if (slideshow)
-                items.Add(new("退出幻灯片", ArcIcons.X, "Esc", "exit-slideshow", store.StopSlideshow));
+                items.Add(new(this.T("context.exitSlideshow"), ArcIcons.X, "Esc", "exit-slideshow", store.StopSlideshow));
             if (entries.Count > 0)
             {
-                items.Add(new("上一张", ArcIcons.ChevronLeft, "←", "previous", store.Previous, Enabled: active > 0));
-                items.Add(new("下一张", ArcIcons.ChevronRight, "→", "next", store.Next, Enabled: active < entries.Count - 1));
-                items.Add(new("幻灯片播放", ArcIcons.Play, "F5", "slideshow", store.StartSlideshow, Enabled: !slideshow));
+                items.Add(new(this.T("context.prev"), ArcIcons.ChevronLeft, "←", "previous", store.Previous, Enabled: active > 0));
+                items.Add(new(this.T("context.next"), ArcIcons.ChevronRight, "→", "next", store.Next, Enabled: active < entries.Count - 1));
+                items.Add(new(this.T("context.slideshow"), ArcIcons.Play, "F5", "slideshow", store.StartSlideshow, Enabled: !slideshow));
                 items.Add(Separator());
             }
-            items.Add(new("打开文件夹…", ArcIcons.FolderOpen, "Ctrl+O", "open-folder", () => _ = store.OpenFolderPickerAsync(platform)));
-            items.Add(new("选择图片…", ArcIcons.FileImage, null, "open-files", () => _ = store.OpenFilesPickerAsync(platform)));
+            items.Add(new(this.T("context.openFolder"), ArcIcons.FolderOpen, "Ctrl+O", "open-folder", () => _ = store.OpenFolderPickerAsync(platform)));
+            items.Add(new(this.T("context.chooseImages"), ArcIcons.FileImage, null, "open-files", () => _ = store.OpenFilesPickerAsync(platform)));
             var activeItem = store.ActiveItem();
             if (activeItem is not null && !string.IsNullOrWhiteSpace(activeItem.FilePath))
                 AppendExternalAppItems(items, store, activeItem, externalApps);
         }
         else
         {
-            items.Add(new("打开文件夹…", ArcIcons.FolderOpen, "Ctrl+O", "open-folder", () => _ = store.OpenFolderPickerAsync(platform)));
-            items.Add(new("选择图片…", ArcIcons.FileImage, null, "open-files", () => _ = store.OpenFilesPickerAsync(platform)));
+            items.Add(new(this.T("context.openFolder"), ArcIcons.FolderOpen, "Ctrl+O", "open-folder", () => _ = store.OpenFolderPickerAsync(platform)));
+            items.Add(new(this.T("context.chooseImages"), ArcIcons.FileImage, null, "open-files", () => _ = store.OpenFilesPickerAsync(platform)));
             if (store.Entries.Value.Count > 0)
             {
                 items.Add(Separator());
-                items.Add(new("幻灯片播放", ArcIcons.Play, "F5", "slideshow", store.StartSlideshow));
+                items.Add(new(this.T("context.slideshow"), ArcIcons.Play, "F5", "slideshow", store.StartSlideshow));
             }
         }
 
