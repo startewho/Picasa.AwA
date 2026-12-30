@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Imaging;
 
 namespace Picasa.AwA.App;
 
@@ -10,6 +12,37 @@ namespace Picasa.AwA.App;
 /// </summary>
 public static class AppIcon
 {
+    /// <summary>
+    /// Window startup icon: decodes the pre-rendered icon embedded from assets instead of running the procedural
+    /// renderer on the UI thread (saves ~20ms per cold start). Falls back to the procedural renderer if unavailable.
+    /// </summary>
+    public static Bitmap CreateWindowBitmap(int size)
+    {
+        string? resource = size switch
+        {
+            256 => "Picasa.AwA.App.Assets.app-icon.png",
+            64 => "Picasa.AwA.App.Assets.app-icon-64.png",
+            _ => null,
+        };
+        if (resource is not null)
+        {
+            try
+            {
+                using var stream = typeof(AppIcon).Assembly.GetManifestResourceStream(resource);
+                if (stream is not null)
+                {
+                    var bytes = new byte[checked((int)stream.Length)];
+                    stream.ReadExactly(bytes);
+                    var bitmap = PngCodec.Decode(bytes);
+                    if (bitmap.Width == size && bitmap.Height == size) return bitmap;
+                    bitmap.Dispose();
+                }
+            }
+            catch { /* fall back to the procedural icon */ }
+        }
+        return CreateBitmap(size);
+    }
+
     public static Bitmap CreateBitmap(int size)
     {
         size = Math.Clamp(size, 16, 1024);

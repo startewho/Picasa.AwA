@@ -17,14 +17,17 @@ public static class DisplayFormatting
         return v.ToString(v >= 100 ? "0" : v >= 10 ? "0.0" : "0.00", CultureInfo.InvariantCulture) + " " + units[i];
     }
 
+    private static readonly string[] ChineseWeekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+
     public static string DateGroupTitle(DateTime local)
     {
         var today = DateTime.Today;
         var date = local.Date;
         if (date == today) return "今天";
         if (date == today.AddDays(-1)) return "昨天";
-        if (date.Year == today.Year) return date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"));
-        return date.ToString("yyyy年M月d日", CultureInfo.GetCultureInfo("zh-CN"));
+        if (date.Year == today.Year)
+            return $"{date.Month}月{date.Day}日 {ChineseWeekdays[(int)date.DayOfWeek]}";
+        return $"{date.Year}年{date.Month}月{date.Day}日";
     }
 
     public static string DateTimeText(DateTime utc)

@@ -55,7 +55,7 @@ internal static class SettingsWindowService
             CornerPreference = WindowCornerPreference.Round,
             Theme = light ? WindowTheme.Light : WindowTheme.Dark,
             ShowInTaskbar = false,
-            Icon = AppIcon.CreateBitmap(64),
+            Icon = AppIcon.CreateWindowBitmap(64),
         };
         var window = new Window(options)
         {

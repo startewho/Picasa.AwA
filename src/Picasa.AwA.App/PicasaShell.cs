@@ -11,12 +11,37 @@ public sealed class PicasaShell : Component
     private readonly Ref<Element> _rootRef = new();
     private IBackButtonService? _backButton;
     private bool _started;
+    private bool _storageConfigured;
     private bool _mounted;
 
     internal AppStore Store => _store;
     internal static AppStore? ActiveStore { get; private set; }
 
     protected override string? GlobalStyleSheet => AppStyles.Css;
+
+    public PicasaShell()
+    {
+        // Start storage/settings loading and the initial folder/file scan before AwAUI constructs the window and
+        // renders the first frame, so I/O and decoding overlap window creation instead of starting in OnMount.
+        if (Application.Current is not { } app) return;
+        try
+        {
+            _store.ConfigureStorage(app.Platform.Paths);
+            _storageConfigured = true;
+        }
+        catch
+        {
+            return;
+        }
+        StartInitialLoad();
+    }
+
+    private void StartInitialLoad()
+    {
+        if (_started) return;
+        _started = true;
+        _ = _store.LoadInitialAsync(PicasaApplication.StartupArgument);
+    }
 
     protected override void OnMount()
     {
@@ -27,18 +52,24 @@ public sealed class PicasaShell : Component
         if (_backButton is not null) _backButton.BackRequested += OnPlatformBackRequested;
         _rootRef.Current?.Focus();
         var root = Root;
-        if (root is not null)
+        if (root is not null) ArcTheme.Attach(root);
+        if (!_storageConfigured)
         {
-            ArcTheme.Attach(root);
-            SchedulePostDrain();
+            try { _store.ConfigureStorage(Platform.Paths); }
+            catch { _store.ApplyTheme(PicasaApplication.ForceLightTheme ?? false); }
+            _storageConfigured = true;
         }
-        try { _store.ConfigureStorage(Platform.Paths); }
-        catch { _store.ApplyTheme(PicasaApplication.ForceLightTheme ?? false); }
-        if (!_started)
+        StartInitialLoad();
+        if (root?.Host?.Dispatcher is { } dispatcher)
         {
-            _started = true;
-            _ = _store.LoadInitialAsync(PicasaApplication.StartupArgument);
+            _store.SetPostWake(() => dispatcher.Post(() =>
+            {
+                if (_mounted) _store.DrainPosted();
+            }));
         }
+        // Apply work that completed during window/host construction before the first visible frame.
+        _store.DrainPosted();
+        if (root is not null) SchedulePostDrain();
         if (PicasaApplication.SmokeTestExitDelayMs is { } delay && HostWindow is { } window)
         {
             Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(Math.Max(100, delay)), () =>
@@ -75,6 +106,7 @@ public sealed class PicasaShell : Component
     protected override void OnUnmount()
     {
         _mounted = false;
+        _store.SetPostWake(null);
         if (_backButton is not null)
         {
             _backButton.BackRequested -= OnPlatformBackRequested;

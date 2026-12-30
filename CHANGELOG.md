@@ -2,6 +2,15 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.21 冷启动速度优化
+
+- **窗口图标预渲染资源**：主窗口与设置窗口改用内嵌的 `assets/app-icon.png` / `assets/app-icon-64.png` 经 `AwAUI.Imaging.PngCodec` 解码（约 2ms），替代启动时程序化 3×3 超采样渲染（约 20–27ms）；资源不可用时仍回退 `AppIcon.CreateBitmap`，程序化实现继续用于 exe/Android 图标生成。
+- **首帧前提前初始化**：`PicasaShell` 构造函数在 `CreateMainView` 阶段读取设置并启动 `LoadInitialAsync`（目录枚举/单文件首图解码与窗口、渲染管线创建并行）；`OnMount` 在首帧前调用 `DrainPosted()` 应用已完成的枚举/解码结果，主窗口 `WindowOptions.Theme` 使用已读取的明暗偏好。用户设置/首图在窗口显示前即可就绪，避免先渲染空状态再逐帧切换。
+- **消除冷启动文化数据阻塞**：`PREVIEW_MAX_MP` 使用 `InvariantCulture` 解析；`DisplayFormatting.DateGroupTitle` 改用内置中文星期表（不再调用 `CultureInfo.GetCultureInfo("zh-CN")`）；桌面与 Android 启用 `InvariantGlobalization`（浏览器已启用），避免 ICU/文化数据初始化在首帧前阻塞约 10ms，同时保证各平台中文日期分组一致。
+- **缩略图缓存延迟解析**：`ThumbnailService.EnableLazyDiskCache` 在首个后台缩略图请求时再解析 `paths.Cache` 并创建目录，避免启动时同步创建缓存目录；磁盘写入继续按需建目录。
+- **后台结果即时唤醒 UI**：`AppStore.SetPostWake` + `PicasaShell` dispatcher 回调合并突发 `Post`，结果在消息循环/下一帧前即可 `DrainPosted()`，不再只依赖 8ms 时钟轮询；原时钟轮询保留为无 dispatcher 平台与幻灯片计时兜底。
+- 新增 `Window_icon_assets_decode_at_runtime_sizes`、`Lazy_thumbnail_cache_provider_resolves_on_first_thumbnail_request`、`Date_group_title_uses_chinese_weekday_without_culture_data` 测试；`Filmstrip_mouse_wheel_switches_previous_and_next_image` 在注入滚轮前额外 `Pump` 等待画布 post-frame 布局回调完成。
+
 ## v0.20 预览分辨率上限可配置
 
 - 设置窗口“浏览”分区新增 **预览分辨率上限** `SegmentedControl`：可选 `自动 / 4 MP / 8 MP / 12 MP / 16 MP / 24 MP`；自动为平台默认（桌面 8 MP、移动/浏览器 6 MP），也兼容 `lists.txt` 中自定义 `1–64` 的 `PREVIEW_MAX_MP` 值。

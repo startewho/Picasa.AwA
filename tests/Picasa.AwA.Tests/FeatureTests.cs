@@ -829,6 +829,8 @@ public sealed class FeatureTests
         var canvas = ByClass(s, "filmstrip-canvas")!;
         var rect = canvas.GetBoundingClientRect();
         var position = new Point(rect.Center.X, rect.Center.Y);
+        // Let the drawing surface's post-frame layout callback establish the strip metrics before sending wheel input.
+        Pump(s, 2);
 
         s.Window.WheelNotches(position, 1f);
         Assert.True(PumpUntil(s, () => store.ActiveIndex.Peek() == initial + 1 && (ByClass(s, "file-title")?.TextContent ?? "") != initialTitle, 12000),
@@ -925,6 +927,27 @@ public sealed class FeatureTests
             store2.Shutdown();
             Reactive.CurrentThreadDispatcher = previousDispatcher;
             try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Window_icon_assets_decode_at_runtime_sizes()
+    {
+        using (var large = AppIcon.CreateWindowBitmap(256))
+        {
+            Assert.Equal(256, large.Width);
+            Assert.Equal(256, large.Height);
+            Assert.True(large.GetRow(128)[128 * 4 + 3] > 0, "main window icon should not be transparent");
+        }
+        using (var small = AppIcon.CreateWindowBitmap(64))
+        {
+            Assert.Equal(64, small.Width);
+            Assert.Equal(64, small.Height);
+        }
+        using (var fallback = AppIcon.CreateWindowBitmap(32))
+        {
+            Assert.Equal(32, fallback.Width);
+            Assert.Equal(32, fallback.Height);
         }
     }
 

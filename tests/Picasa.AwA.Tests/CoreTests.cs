@@ -87,4 +87,17 @@ public sealed class CoreTests
         Assert.Equal("1.50 KB", DisplayFormatting.FileSize(1536));
         Assert.Equal("2.00 MB", DisplayFormatting.FileSize(2 * 1024 * 1024));
     }
+
+    [Fact]
+    public void Date_group_title_uses_chinese_weekday_without_culture_data()
+    {
+        string[] weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+        var day = new DateTime(DateTime.Today.Year, 1, 1);
+        while (day == DateTime.Today || day == DateTime.Today.AddDays(-1)) day = day.AddDays(1);
+        Assert.Equal($"{day.Month}月{day.Day}日 {weekdays[(int)day.DayOfWeek]}", DisplayFormatting.DateGroupTitle(day));
+        int previousYear = DateTime.Today.Year - 1;
+        Assert.Equal($"{previousYear}年1月7日", DisplayFormatting.DateGroupTitle(new DateTime(previousYear, 1, 7)));
+        Assert.Equal("今天", DisplayFormatting.DateGroupTitle(DateTime.Today));
+        Assert.Equal("昨天", DisplayFormatting.DateGroupTitle(DateTime.Today.AddDays(-1)));
+    }
 }

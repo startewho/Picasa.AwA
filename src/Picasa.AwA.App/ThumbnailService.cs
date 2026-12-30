@@ -24,6 +24,8 @@ public sealed class ThumbnailService
     private readonly ImageCodecService _codec;
     private readonly SemaphoreSlim _decodeGate;
     private string? _cacheDirectory;
+    private Func<string?>? _cacheDirectoryProvider;
+    private bool _cacheDirectoryResolved = true;
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _memory = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _lru = new();
@@ -40,10 +42,6 @@ public sealed class ThumbnailService
         int decodeConcurrency = mobile ? 1 : 2;
         _decodeGate = new SemaphoreSlim(decodeConcurrency, decodeConcurrency);
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory) ? null : cacheDirectory;
-        if (_cacheDirectory is not null)
-        {
-            try { Directory.CreateDirectory(_cacheDirectory); } catch { _cacheDirectory = null; }
-        }
     }
 
     /// <summary>
@@ -90,14 +88,39 @@ public sealed class ThumbnailService
     public void EnableDiskCache(string? directory)
     {
         if (string.IsNullOrWhiteSpace(directory)) return;
-        try
+        _cacheDirectory = directory;
+        _cacheDirectoryProvider = null;
+        _cacheDirectoryResolved = true;
+    }
+
+    /// <summary>
+    /// Enable the disk cache with a lazily resolved directory. The provider runs off the UI thread on the first
+    /// thumbnail request, so path creation/validation does not delay cold start.
+    /// </summary>
+    public void EnableLazyDiskCache(Func<string?> directoryProvider)
+    {
+        _cacheDirectoryProvider = directoryProvider ?? throw new ArgumentNullException(nameof(directoryProvider));
+        _cacheDirectory = null;
+        _cacheDirectoryResolved = false;
+    }
+
+    private string? ResolveCacheDirectory()
+    {
+        lock (_gate)
         {
-            Directory.CreateDirectory(directory);
-            _cacheDirectory = directory;
-        }
-        catch
-        {
-            _cacheDirectory = null;
+            if (_cacheDirectoryResolved) return _cacheDirectory;
+            _cacheDirectoryResolved = true;
+            try
+            {
+                var directory = _cacheDirectoryProvider?.Invoke();
+                _cacheDirectory = string.IsNullOrWhiteSpace(directory) ? null : directory;
+            }
+            catch
+            {
+                _cacheDirectory = null;
+            }
+            _cacheDirectoryProvider = null;
+            return _cacheDirectory;
         }
     }
 
@@ -145,10 +168,11 @@ public sealed class ThumbnailService
     {
         ct.ThrowIfCancellationRequested();
         string? cachePath = null;
-        if (_cacheDirectory is not null)
+        string? cacheDirectory = ResolveCacheDirectory();
+        if (cacheDirectory is not null)
         {
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-            cachePath = Path.Combine(_cacheDirectory, hash[..2], hash + ".pth");
+            cachePath = Path.Combine(cacheDirectory, hash[..2], hash + ".pth");
             if (TryReadDisk(cachePath, out var diskBitmap)) return diskBitmap;
         }
 

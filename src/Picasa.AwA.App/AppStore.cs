@@ -118,11 +118,12 @@ public sealed class AppStore
     {
         if (!OperatingSystem.IsBrowser())
         {
-            try { _thumbnails.EnableDiskCache(Path.Combine(paths.Cache, "thumbs")); } catch { }
+            try { _thumbnails.EnableLazyDiskCache(() => Path.Combine(paths.Cache, "thumbs")); } catch { }
             try
             {
-                Directory.CreateDirectory(paths.AppData);
-                _listsPath = Path.Combine(paths.AppData, "lists.txt");
+                var appData = paths.AppData;
+                Directory.CreateDirectory(appData);
+                _listsPath = Path.Combine(appData, "lists.txt");
                 LoadLists();
             }
             catch { _listsPath = null; }
@@ -156,17 +157,38 @@ public sealed class AppStore
         SaveLists();
     }
 
-    /// <summary>Thread-safe: queue work to run on the UI thread during the next drain tick.</summary>
-    public void Post(Action action) => _posted.Enqueue(action);
+    private Action? _postWake;
+    private int _postWakePending;
 
-    /// <summary>Runs on the UI thread from PicasaShell's clock-driven pump.</summary>
+    /// <summary>Thread-safe: queue work to run on the UI thread during the next drain tick.</summary>
+    public void Post(Action action)
+    {
+        _posted.Enqueue(action);
+        // Wake the UI immediately (instead of waiting for the next 8 ms clock tick) and coalesce bursts.
+        if (Interlocked.CompareExchange(ref _postWakePending, 1, 0) == 0)
+        {
+            try { _postWake?.Invoke(); }
+            catch { _postWakePending = 0; }
+        }
+    }
+
+    /// <summary>Optional UI-thread wake hook installed by the shell so background results apply before the next frame.</summary>
+    public void SetPostWake(Action? wake) => _postWake = wake;
+
+    /// <summary>Runs on the UI thread from PicasaShell's clock-driven pump or the dispatcher wake callback.</summary>
     public void DrainPosted()
     {
+        Interlocked.Exchange(ref _postWakePending, 0);
         int budget = 64;
         while (budget-- > 0 && _posted.TryDequeue(out var action))
         {
             try { action(); }
             catch { /* UI callbacks must never take down the post pump */ }
+        }
+        if (!_posted.IsEmpty && Interlocked.CompareExchange(ref _postWakePending, 1, 0) == 0)
+        {
+            try { _postWake?.Invoke(); }
+            catch { _postWakePending = 0; }
         }
     }
 
@@ -205,7 +227,7 @@ public sealed class AppStore
             else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
             else if (raw.StartsWith("PREVIEW_MAX_MP\t", StringComparison.Ordinal))
             {
-                if (int.TryParse(raw["PREVIEW_MAX_MP\t".Length..], out int previewMp))
+                if (int.TryParse(raw["PREVIEW_MAX_MP\t".Length..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int previewMp))
                     PreviewMaxMegapixels.Value = previewMp <= 0 ? 0 : Math.Clamp(previewMp, 1, 64);
             }
         }

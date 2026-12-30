@@ -26,6 +26,8 @@ public sealed class PicasaApplication : Application
     /// <summary>Smoke probe: open the standalone settings window once after startup.</summary>
     public static bool SmokeTestOpenSettings { get; set; }
 
+    private PicasaShell? _shell;
+
     public override void Initialize()
     {
         ArcControls.Register();
@@ -34,7 +36,11 @@ public sealed class PicasaApplication : Application
         CodecBootstrapper.RegisterBuiltins(enableHeif: true);
     }
 
-    protected override Node? CreateMainView() => new PicasaShell();
+    protected override Node? CreateMainView()
+    {
+        _shell = new PicasaShell();
+        return _shell;
+    }
 
     protected override void ConfigureMainWindow(WindowOptions options)
     {
@@ -46,7 +52,8 @@ public sealed class PicasaApplication : Application
         // native Win11 rounded corners, shadow, snap layouts, system menu and edge resizing.
         options.Decorations = WindowDecorations.ExtendClientArea;
         options.CornerPreference = WindowCornerPreference.Round;
-        options.Theme = WindowTheme.Dark;
-        options.Icon = AppIcon.CreateBitmap(256);
+        bool light = _shell?.Store.IsLightTheme.Peek() ?? ForceLightTheme ?? false;
+        options.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
+        options.Icon = AppIcon.CreateWindowBitmap(256);
     }
 }

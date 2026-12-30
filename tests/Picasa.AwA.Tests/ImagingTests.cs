@@ -230,6 +230,39 @@ public sealed class ImagingTests
     }
 
     [Fact]
+    public async Task Lazy_thumbnail_cache_provider_resolves_on_first_thumbnail_request()
+    {
+        string cacheDir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "lazy-thumbs-" + Guid.NewGuid().ToString("N"));
+        var codec = new ImageCodecService();
+        int providerCalls = 0;
+        var service = new ThumbnailService(codec, null);
+        service.EnableLazyDiskCache(() =>
+        {
+            Interlocked.Increment(ref providerCalls);
+            return cacheDir;
+        });
+        Assert.Equal(0, providerCalls);
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"));
+        var bmp = await service.LoadAsync(item, 128);
+        Assert.NotNull(bmp);
+        Assert.Equal(1, providerCalls);
+        var again = await service.LoadAsync(item, 128);
+        Assert.Same(bmp, again);
+        Assert.Equal(1, providerCalls);
+
+        var service2 = new ThumbnailService(codec, null);
+        service2.EnableLazyDiskCache(() => cacheDir);
+        var disk = await service2.LoadAsync(item, 128);
+        Assert.NotNull(disk);
+        Assert.Equal(bmp!.Width, disk!.Width);
+        Assert.Equal(bmp.Height, disk.Height);
+        bmp.Dispose();
+        disk.Dispose();
+        service.Dispose();
+        service2.Dispose();
+    }
+
+    [Fact]
     public async Task Animation_player_yields_multiple_composited_frames()
     {
         var codec = new ImageCodecService();
