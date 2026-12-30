@@ -1065,3 +1065,13 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **本地化与入口**：中英文目录各 372 个键，新增 `viewer.extractQr`、`viewer.extractQrTooltip`、`context.extractQr`、`qr.*`（标题/扫描/空/错误/复制/打开链接/计数/空内容）与 `toast.qr*`。
 - **预览与冒烟**：`PicasaApplication.AutoExtractQr` 在 `PicasaShell.OnMount` 中延迟 300ms 调用 `ExtractQrCode()`；Preview 工具支持 `--qr` 输出结果弹窗截图；桌面 `--smoke-qr` 设置自动提取并将退出延迟延长至 2600ms。
 - **验证**：成像测试 `Qr_scanner_extracts_unicode_payload_from_decoded_image`、`Qr_scanner_detects_multiple_normal_and_inverted_codes`、`Qr_scanner_composites_transparent_background_over_white`；界面/状态测试 `Viewer_extract_qr_button_shows_payload_and_copies_it`、`Context_menu_extract_qr_reports_when_image_has_no_code`、`Qr_link_detection_only_allows_http_and_https`；全量 68 个 xUnit 测试通过。Preview `--qr` 生成 1440×900 截图（`errors=0`）；桌面 NativeAOT `0.24.0` 发布与 `--software --smoke-test --smoke-qr` 冒烟通过；Browser Release 构建与发布通过。
+
+---
+
+## 30. v0.25 默认文件名顺序与资源管理器一致
+
+- **默认排序变更**：`AppStore.Sort` 初始值由 `FolderSort.DateNewest` 改为 `FolderSort.Name`。由于图库网格、底部胶片带和查看器导航都直接读取同一个 `Entries` 序列，文件夹扫描、`OpenSingleFileAsync` 后台合并同目录、拖放打开与 `LoadItemsAsync` 均自动采用该顺序；用户仍可通过 `CycleSort` 切换 `Name → SizeLargest → Type → DateNewest`。
+- **Windows 精确匹配**：新增 `Picasa.AwA.Core.NaturalFileNameComparer`（实现 `IComparer<string?>` 单例）。`Compare` 在 `OperatingSystem.IsWindows()` 分支直接调用 `[DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] StrCmpLogicalW`，因此与资源管理器默认“名称”列使用同一排序例程（包括数字自然顺序、大小写不敏感、前导零、标点权重与本地化字符顺序）。
+- **跨平台托管回退**：非 Windows 走 `CompareManaged`：逐段扫描 ASCII 数字串，去掉前导零后先比较有效数字长度再逐位比较；数值相同时前导零更多者在前（与 `StrCmpLogicalW` 观察行为一致）；数字相对字母优先；其余字符按 `char.ToUpperInvariant` 比较并跳过大小写差异；纯数字串不转 `long`，超长文件名不会溢出。浏览器 WASM/Android 不调用 `shlwapi.dll`，Windows P/Invoke 仅在 Windows 运行时分支访问。
+- **次级排序**：`AppStore.SortEntries` 对 `Name` 使用 `OrderBy(Item.Name, NaturalFileNameComparer.Instance).ThenBy(Item.Location, ...).ThenBy(Item.Id, OrdinalIgnoreCase)`；`SizeLargest` / `Type` / `DateNewest` 的同值次级排序也改用自然文件名比较，保证不同排序模式下同尺寸/同格式/同日期文件的顺序稳定且符合资源管理器习惯。
+- **验证**：Core 新增 `Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively`（`photo1 < photo02 < photo2 < PHOTO3 < photo10`、`IMG_2.JPG < img_10.jpg`、大小写相同返回 0）；Feature 新增 `Default_library_order_matches_explorer_natural_file_name_order`（临时目录 `photo10/photo2/photo1/photo3/photo02` → `photo1, photo02, photo2, photo3, photo10`，并断言默认 `FolderSort.Name` 与中文标签“按名称”）；更新受默认顺序影响的图库子栏/幻灯片/侧栏手势/胶片带/动画/打开文件等测试；全量 70 个 xUnit 测试通过。Preview 生成样本目录默认按 `01-sunset` … `12-pages` 展示；桌面 NativeAOT `0.25.0` 冒烟与 Browser Release 构建/发布通过。

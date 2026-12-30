@@ -2,6 +2,13 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.25 默认文件名顺序与资源管理器一致
+
+- **默认排序**：`AppStore.Sort` 默认由 `FolderSort.DateNewest` 改为 `FolderSort.Name`；打开文件夹、桌面双击/命令行单文件载入同目录或拖放文件夹后，图库网格、底部胶片带与查看器上一张/下一张统一按文件名升序排列；排序按钮仍可切换按日期（日期分组）、大小、格式。
+- **自然文件名比较**：新增 `NaturalFileNameComparer`（`Picasa.AwA.Core`）。Windows 下调用 `shlwapi.dll` 的 `StrCmpLogicalW`，与资源管理器默认逻辑排序完全一致（`photo2` 在 `photo10` 前、忽略大小写、前导零更多的名称在前）；Linux/Android/浏览器 WASM 使用纯托管回退（连续数字按数值比较、同值时长前导零在前、数字在字母前、忽略大小写），不引入平台依赖。
+- **次级排序**：`AppStore.SortEntries` 在按名称、大小、格式、日期的同值比较中统一使用自然文件名比较，再以完整路径自然排序作为稳定兜底；日期排序仍按修改时间倒序分组。
+- **测试与验证**：新增 `Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively` 与 `Default_library_order_matches_explorer_natural_file_name_order`，并更新幻灯片、胶片带、手势、打开文件与右键菜单等依赖旧日期默认顺序的测试断言；全量 70 个 xUnit 测试通过；Preview 生成样本目录默认按 `01…12` 顺序显示；桌面 NativeAOT `0.25.0` 冒烟与 Browser Release 构建/发布通过。
+
 ## v0.24 提取二维码
 
 - **二维码识别引擎**：新增 `Picasa.AwA.Imaging.QrCodeScanner`，引入纯托管 `ZXing.Net 0.16.11`（`Directory.Build.props` 新增 `ZXingNetVersion`）；将解码后的预乘 BGRA 像素按白底合成透明通道并转 8 位灰度，识别正向/反色、单张/多张二维码并去重，支持 UTF-8 负载与任意角度；不使用平台图像绑定，桌面/Android/浏览器 WASM 共用，无反射序列化，兼容 NativeAOT。

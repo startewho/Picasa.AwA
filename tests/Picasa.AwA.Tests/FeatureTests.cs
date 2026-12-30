@@ -263,8 +263,8 @@ public sealed class FeatureTests
         Assert.Null(ByClass(s, "viewer-topbar"));
         Assert.Null(ByClass(s, "filmstrip"));
         string initialSlide = ByClass(s, "slideshow-name")?.TextContent ?? "";
-        Assert.Contains("e-pages.tiff", initialSlide);
-        Assert.True(PumpUntil(s, () => (ByClass(s, "slideshow-name")?.TextContent ?? "").Contains("d-orbit.gif"), 12000), "slideshow did not advance: " + ByClass(s, "slideshow-name")?.TextContent);
+        Assert.Contains("b-photo.jpg", initialSlide);
+        Assert.True(PumpUntil(s, () => (ByClass(s, "slideshow-name")?.TextContent ?? "").Contains("c-web.webp"), 12000), "slideshow did not advance: " + ByClass(s, "slideshow-name")?.TextContent);
         // Pause stops advancing.
         var pauseBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "暂停幻灯片").FirstOrDefault();
         Assert.NotNull(pauseBtn);
@@ -273,7 +273,7 @@ public sealed class FeatureTests
         string paused = ByClass(s, "slideshow-name")?.TextContent ?? "";
         Pump(s, 90);
         Assert.Equal(paused, ByClass(s, "slideshow-name")?.TextContent);
-        Assert.Contains("d-orbit.gif", paused);
+        Assert.Contains("c-web.webp", paused);
         // Escape leaves slideshow and restores normal viewer chrome.
         s.Window.TypeKey(PhysicalKey.Escape);
         Assert.True(PumpUntil(s, () => ByClass(s, "slideshow-overlay") is null && ByClass(s, "viewer-topbar") is not null), "escape did not exit slideshow");
@@ -315,7 +315,7 @@ public sealed class FeatureTests
     public void Pinch_gesture_zooms_stage_and_inertia_continues_pan_after_release()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -354,7 +354,7 @@ public sealed class FeatureTests
     public void Touch_two_pointer_pinch_zooms_stage_via_gesture_recognizer()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -407,7 +407,7 @@ public sealed class FeatureTests
     public void Touch_swipe_at_fit_switches_to_next_and_previous_image()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -427,7 +427,7 @@ public sealed class FeatureTests
             s.Root.Input.DispatchPointer(P(RawPointerEventType.Up, toX, PointerButtons.Left, PointerButtons.None));
         }
         Swipe(center.X + 90, center.X - 90);
-        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png", 12000), "swipe left did not open next image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "c-web.webp", 12000), "swipe left did not open next image: " + ByClass(s, "file-title")?.TextContent);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
         Swipe(center.X - 90, center.X + 90);
         Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "swipe right did not open previous image: " + ByClass(s, "file-title")?.TextContent);
@@ -450,7 +450,7 @@ public sealed class FeatureTests
 
         var store = StoreOf(s);
         _ = store.LoadFolderAsync(TestFiles.SampleDirectory, enterFirst: true);
-        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "f-scan.pgm", 12000), "folder load with enterFirst did not browse first image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "a-gradient.png", 12000), "folder load with enterFirst did not browse first image: " + ByClass(s, "file-title")?.TextContent);
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
     }
 
@@ -700,7 +700,7 @@ public sealed class FeatureTests
     public void Desktop_mouse_back_button_returns_from_viewer_to_library()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -724,7 +724,7 @@ public sealed class FeatureTests
     public void Viewer_side_zone_click_switches_previous_and_next()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -734,7 +734,7 @@ public sealed class FeatureTests
         var rect = ByClass(s, "stage-surface")!.GetBoundingRect();
         // Click well above the center arrow button: the whole vertical side strip must navigate.
         ClickAt(s, new Point(rect.Left + 20f, rect.Top + 60f));
-        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "c-web.webp", 12000), "left side zone did not open previous image: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png", 12000), "left side zone did not open previous image: " + ByClass(s, "file-title")?.TextContent);
         Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
         ClickAt(s, new Point(rect.Right - 20f, rect.Top + 60f));
         Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "right side zone did not open next image: " + ByClass(s, "file-title")?.TextContent);
@@ -746,7 +746,7 @@ public sealed class FeatureTests
     public void Switching_images_animates_slide_and_releases_outgoing_frame()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -757,7 +757,7 @@ public sealed class FeatureTests
         store.Next();
         Assert.True(stage.HasOutgoingFrame, "outgoing frame should stay visible while the next image decodes");
         Assert.Equal(1, stage.TransitionDirection);
-        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png" && stage.IsTransitionActive, 12000), "next image did not start its switch animation");
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "c-web.webp" && stage.IsTransitionActive, 12000), "next image did not start its switch animation");
         Assert.True(stage.HasImage);
         Pump(s, 3);
         Assert.True(stage.TransitionProgress > 0 && stage.TransitionProgress < 1, $"switch animation should be mid-flight: {stage.TransitionProgress}");
@@ -819,7 +819,7 @@ public sealed class FeatureTests
     public void Filmstrip_mouse_wheel_switches_previous_and_next_image()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
-        PicasaApplication.AutoOpenIndex = 4;
+        PicasaApplication.AutoOpenIndex = 1;
         PicasaApplication.AutoOpenInfo = false;
         using var s = Start(1100, 760);
         Assert.True(PumpUntil(s, () => ByClass(s, "filmstrip-canvas") is not null && ByClass(s, "stage-surface") is not null && ByClass(s, "stage-loading") is null, 12000));
@@ -1123,10 +1123,10 @@ public sealed class FeatureTests
         try
         {
             store.SetLanguage(AppLocalization.Chinese);
-            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("照片查看器") && s.Root.RootElement.TextContent.Contains("按日期")), "Chinese library UI not shown");
+            Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("照片查看器") && s.Root.RootElement.TextContent.Contains("按名称")), "Chinese library UI not shown");
             store.SetLanguage(AppLocalization.English);
             Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("Photo viewer")
-                && s.Root.RootElement.TextContent.Contains("By date")
+                && s.Root.RootElement.TextContent.Contains("By name")
                 && s.Root.RootElement.TextContent.Contains("Thumbnails")), "English library UI did not update reactively");
             Assert.NotNull(All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "Settings").FirstOrDefault());
 
@@ -1275,9 +1275,9 @@ public sealed class FeatureTests
                 "startup file did not open in viewer: " + ByClass(s, "file-title")?.TextContent);
             Assert.True(PumpUntil(s, () => store.Entries.Peek().Count == 2, 12000), "sibling folder scan did not complete");
             Assert.Equal(LibrarySource.Folder, store.Source.Peek());
-            Assert.Equal(1, store.ActiveIndex.Peek());
+            Assert.Equal(0, store.ActiveIndex.Peek());
             Assert.Equal(target, store.ActiveItem()?.FilePath);
-            store.Previous();
+            store.Next();
             Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "b-newer.jpg", 12000), "sibling image was not browsable");
             Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
             Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
@@ -1407,5 +1407,46 @@ public sealed class FeatureTests
         Assert.False(AppStore.TryGetQrLink("file:///C:/Windows/win.ini", out _));
         Assert.False(AppStore.TryGetQrLink("not a url", out _));
         Assert.False(AppStore.TryGetQrLink("", out _));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Default_library_order_matches_explorer_natural_file_name_order()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "explorer-sort-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(root, "album");
+        Directory.CreateDirectory(folder);
+        string source = Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg");
+        foreach (string name in new[] { "photo10.jpg", "photo2.jpg", "photo1.jpg", "photo3.jpg", "photo02.jpg" })
+            File.Copy(source, Path.Combine(folder, name));
+
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        int previousAutoOpen = PicasaApplication.AutoOpenIndex;
+        Reactive.CurrentThreadDispatcher = null;
+        PicasaApplication.AutoOpenIndex = -1;
+        var store = new AppStore();
+        try
+        {
+            store.ConfigureStorage(new TempSettingsAppPaths(Path.Combine(root, "appdata")));
+            await store.LoadFolderAsync(folder);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 8000)
+            {
+                store.DrainPosted();
+                if (!store.IsBusy.Peek() && store.Entries.Peek().Count == 5) break;
+                await System.Threading.Tasks.Task.Delay(20);
+            }
+            Assert.Equal(FolderSort.Name, store.Sort.Peek());
+            Assert.Equal("按名称", store.SortLabel(store.Sort.Peek()));
+            Assert.Equal(
+                new[] { "photo1.jpg", "photo02.jpg", "photo2.jpg", "photo3.jpg", "photo10.jpg" },
+                store.Entries.Peek().Select(e => e.Item.Name).ToArray());
+        }
+        finally
+        {
+            store.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            PicasaApplication.AutoOpenIndex = previousAutoOpen;
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }

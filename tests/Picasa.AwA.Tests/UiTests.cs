@@ -235,7 +235,7 @@ public sealed class UiTests
         double y = rect.Top + rect.Height / 2;
         ClickAt(s, new Point((float)x, (float)y));
         Assert.True(PumpUntil(s, () => (ByClass(s, "file-title")?.TextContent ?? "") != titleBefore, 12000), "filmstrip click did not change the active image");
-        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "c-web.webp", 12000), "unexpected active item: " + ByClass(s, "file-title")?.TextContent);
+        Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "d-orbit.gif", 12000), "unexpected active item: " + ByClass(s, "file-title")?.TextContent);
     }
 
     [Fact]

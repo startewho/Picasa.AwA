@@ -87,7 +87,7 @@ internal static class TestFiles
         var broken = Path.Combine(dir, "z-broken.jpg");
         File.WriteAllBytes(broken, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46]);
         File.SetLastWriteTimeUtc(broken, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        // Deterministic order (newest first): f-scan, e-pages, d-orbit, c-web, b-photo, a-gradient, z-broken.
+        // Timestamps vary; the default library order is natural file name: a-gradient, b-photo, c-web, d-orbit, e-pages, f-scan, z-broken.
         var baseline = DateTime.UtcNow.AddMinutes(-30);
         string[] ordered = ["f-scan.pgm", "e-pages.tiff", "d-orbit.gif", "c-web.webp", "b-photo.jpg", "a-gradient.png"];
         for (int i = 0; i < ordered.Length; i++)

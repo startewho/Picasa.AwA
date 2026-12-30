@@ -105,4 +105,14 @@ public sealed class CoreTests
         Assert.Equal($"January 7, {previous}", DisplayFormatting.DateGroupTitle(new DateTime(previous, 1, 7), "en"));
         Assert.Equal("Size unknown", DisplayFormatting.FileSize(-1, "en"));
     }
+
+    [Fact]
+    public void Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively()
+    {
+        string[] names = ["photo10.jpg", "photo2.jpg", "PHOTO3.jpg", "photo1.jpg", "photo02.jpg"];
+        Array.Sort(names, NaturalFileNameComparer.Instance);
+        Assert.Equal(["photo1.jpg", "photo02.jpg", "photo2.jpg", "PHOTO3.jpg", "photo10.jpg"], names);
+        Assert.True(NaturalFileNameComparer.Instance.Compare("IMG_2.JPG", "img_10.jpg") < 0);
+        Assert.Equal(0, NaturalFileNameComparer.Instance.Compare("IMG_1.JPG", "img_1.jpg"));
+    }
 }

@@ -131,7 +131,7 @@ public sealed class AppStore
 
     // ---- library view state
     public State<string> SearchQuery { get; } = new("");
-    public State<FolderSort> Sort { get; } = new(FolderSort.DateNewest);
+    public State<FolderSort> Sort { get; } = new(FolderSort.Name);
     public State<int> TileSize { get; } = new(190);
     public State<bool> SidebarOpen { get; } = new(false);
     public State<string> SelectedId { get; } = new("");
@@ -967,12 +967,25 @@ public sealed class AppStore
 
     private static IReadOnlyList<MediaEntry> SortEntries(IReadOnlyList<MediaEntry> entries, FolderSort sort)
     {
+        var names = NaturalFileNameComparer.Instance;
         IEnumerable<MediaEntry> q = sort switch
         {
-            FolderSort.Name => entries.OrderBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
-            FolderSort.SizeLargest => entries.OrderByDescending(e => e.Item.SizeBytes).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
-            FolderSort.Type => entries.OrderBy(e => e.Item.Extension, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
-            _ => entries.OrderByDescending(e => e.Item.ModifiedUtc).ThenBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase),
+            FolderSort.Name => entries
+                .OrderBy(e => e.Item.Name, names)
+                .ThenBy(e => e.Item.Location, names)
+                .ThenBy(e => e.Item.Id, StringComparer.OrdinalIgnoreCase),
+            FolderSort.SizeLargest => entries
+                .OrderByDescending(e => e.Item.SizeBytes)
+                .ThenBy(e => e.Item.Name, names)
+                .ThenBy(e => e.Item.Location, names),
+            FolderSort.Type => entries
+                .OrderBy(e => e.Item.Extension, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.Item.Name, names)
+                .ThenBy(e => e.Item.Location, names),
+            _ => entries
+                .OrderByDescending(e => e.Item.ModifiedUtc)
+                .ThenBy(e => e.Item.Name, names)
+                .ThenBy(e => e.Item.Location, names),
         };
         return q.ToArray();
     }
