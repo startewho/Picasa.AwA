@@ -25,6 +25,8 @@ public sealed class AppStore
     private readonly Dictionary<string, MediaItem> _sessionItems = new(StringComparer.Ordinal);
     private string? _listsPath;
     private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _folderFillCts;
+    private int _folderFillGen;
     private CancellationTokenSource? _docCts;
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
@@ -331,6 +333,15 @@ public sealed class AppStore
         _scanCts = null;
     }
 
+    /// <summary>Cancels background folder completion work (sibling scan/inspection) and invalidates pending UI merges.</summary>
+    private void CancelFolderFill()
+    {
+        _folderFillGen++;
+        try { _folderFillCts?.Cancel(); } catch { }
+        _folderFillCts?.Dispose();
+        _folderFillCts = null;
+    }
+
     private void StopDocumentWork()
     {
         _docGen++;
@@ -386,6 +397,7 @@ public sealed class AppStore
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         CancelScan();
+        CancelFolderFill();
         ResetForLibrary();
         var autoOpen = PicasaApplication.AutoOpenIndex;
         PicasaApplication.AutoOpenIndex = -1;
@@ -531,6 +543,7 @@ public sealed class AppStore
     private async Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst, string? openFilePath = null)
     {
         CancelScan();
+        CancelFolderFill();
         ResetForLibrary();
         var scanCts = new CancellationTokenSource();
         _scanCts = scanCts;
@@ -640,26 +653,92 @@ public sealed class AppStore
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         string fullPath = Path.GetFullPath(path);
         string? folder = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+        MediaItem target;
+        try { target = MediaItem.FromPath(fullPath, string.IsNullOrEmpty(folder) ? null : Path.GetFileName(folder)); }
+        catch { return; }
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
         {
-            bool includeSubfolders = IncludeSubfolders.Peek();
-            var scanned = await Task.Run(() => EnumerateFolder(folder, includeSubfolders, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
-            var items = scanned.ToList();
-            if (!items.Any(i => IsSameFilePath(i.FilePath, fullPath)))
+            await LoadItemsAsync([target], LibrarySource.Picked, "已选择", folder, enterFirst: true, openFilePath: fullPath);
+            return;
+        }
+
+        // Show the requested image right away; scanning/inspecting sibling files happens in the background so
+        // opening one file never waits for the whole folder (large folders, network shares, HEIC/TIFF etc.).
+        CancelScan();
+        CancelFolderFill();
+        ResetForLibrary();
+        string title = Path.GetFileName(folder);
+        if (string.IsNullOrWhiteSpace(title)) title = folder;
+        Source.Value = LibrarySource.Folder;
+        FolderPath.Value = folder;
+        FolderTitle.Value = title;
+        SearchQuery.Value = "";
+        IsBusy.Value = false;
+        StatusText.Value = "";
+        Entries.Value = [MediaEntry.Pending(target)];
+        EnterViewer(0);
+
+        bool includeSubfolders = IncludeSubfolders.Peek();
+        var cts = new CancellationTokenSource();
+        _folderFillCts = cts;
+        int fillGen = _folderFillGen;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
             {
-                try { items.Add(MediaItem.FromPath(fullPath, Path.GetFileName(folder))); }
-                catch { }
+                var scanned = EnumerateFolder(folder, includeSubfolders, ct);
+                var list = scanned.ToList();
+                if (!list.Any(i => IsSameFilePath(i.FilePath, fullPath))) list.Add(target);
+                var inspected = await InspectAllAsync(list, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) return;
+                Post(() => ApplySingleFileFolderEntries(fillGen, fullPath, inspected, cts, ct));
             }
-            if (items.Count > 0)
+            catch (OperationCanceledException) { }
+            catch { }
+        }, ct);
+    }
+
+    private void ApplySingleFileFolderEntries(int gen, string fullPath, IReadOnlyList<MediaEntry> inspected, CancellationTokenSource source, CancellationToken ct)
+    {
+        if (gen != _folderFillGen || ct.IsCancellationRequested) return;
+        if (ReferenceEquals(_folderFillCts, source))
+        {
+            _folderFillCts = null;
+            source.Dispose();
+        }
+        if (inspected.Count == 0) return;
+        string? activeId = ActiveItem()?.Id;
+        string? activePath = ActiveItem()?.FilePath;
+        var sorted = SortEntries(inspected, Sort.Peek());
+        Entries.Value = sorted;
+        int activeIndex = -1;
+        if (!string.IsNullOrEmpty(activePath)) activeIndex = IndexOfFilePath(sorted, activePath!);
+        if (activeIndex < 0 && !string.IsNullOrEmpty(activeId))
+        {
+            for (int i = 0; i < sorted.Count; i++)
+                if (string.Equals(sorted[i].Item.Id, activeId, StringComparison.Ordinal)) { activeIndex = i; break; }
+        }
+        if (activeIndex < 0)
+        {
+            if (activeId is not null || activePath is not null)
+                activeIndex = IndexOfFilePath(sorted, fullPath);
+        }
+        if (Screen.Peek() == AppScreen.Viewer && activeIndex >= 0)
+        {
+            if (ActiveIndex.Peek() != activeIndex) ActiveIndex.Value = activeIndex;
+            SelectedId.Value = sorted[activeIndex].Item.Id;
+        }
+        else if (Screen.Peek() == AppScreen.Viewer && activeIndex < 0)
+        {
+            // The active item disappeared (rare); fall back to the opened target if it is still listed.
+            int targetIndex = IndexOfFilePath(sorted, fullPath);
+            if (targetIndex >= 0)
             {
-                string title = Path.GetFileName(folder);
-                if (string.IsNullOrWhiteSpace(title)) title = folder;
-                await LoadItemsAsync(items, LibrarySource.Folder, title, folder, enterFirst: false, openFilePath: fullPath);
-                return;
+                ActiveIndex.Value = targetIndex;
+                SelectedId.Value = sorted[targetIndex].Item.Id;
             }
         }
-        var item = MediaItem.FromPath(fullPath, Path.GetFileName(folder));
-        await LoadItemsAsync([item], LibrarySource.Picked, "已选择", folder, enterFirst: true, openFilePath: fullPath);
     }
 
     /// <summary>Cold-start entry: explicit path argument, or the user's Pictures folder when available.</summary>
@@ -2012,6 +2091,7 @@ public sealed class AppStore
     public void Shutdown()
     {
         CancelScan();
+        CancelFolderFill();
         _docGen++;
         _animGen++;
         StopDocumentWork();

@@ -946,9 +946,9 @@ public sealed class FeatureTests
             PicasaApplication.AutoOpenInfo = false;
             using var s = Start();
             var store = StoreOf(s);
-            Assert.True(PumpUntil(s, () => !store.IsBusy.Peek() && ByClass(s, "file-title")?.TextContent == "a-older.png", 12000),
+            Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-older.png", 12000),
                 "startup file did not open in viewer: " + ByClass(s, "file-title")?.TextContent);
-            Assert.Equal(2, store.Entries.Peek().Count);
+            Assert.True(PumpUntil(s, () => store.Entries.Peek().Count == 2, 12000), "sibling folder scan did not complete");
             Assert.Equal(LibrarySource.Folder, store.Source.Peek());
             Assert.Equal(1, store.ActiveIndex.Peek());
             Assert.Equal(target, store.ActiveItem()?.FilePath);

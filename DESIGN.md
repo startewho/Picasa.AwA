@@ -952,3 +952,16 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **`Filmstrip.OnWheel`**：垂直滚轮不再横向滚动胶片带，改为在预览带内切换活动图片：`WheelEvent.DeltaY > 0`（向下）调用 `_store.Next()`，`< 0`（向上）调用 `_store.Previous()`；活动项更新后仍由既有 `UseEffect(_activeIndex)` 触发平滑居中与缩略图加载。`e.PreventDefault()` 阻止页面/外层默认滚动。
 - **增量化与触控板友好**：累积 `_wheelAccum`，达到 `WheelSwitchThreshold = 50` 逻辑像素触发一次切换并清零；方向反转或与上次事件间隔超过 450ms 清零；忽略 `MomentumPhase != None` 的惯性阶段，避免触控板松手后连续跳图。横向手势（`|DeltaX| > |DeltaY|`）保留原有 `ScrollTo` 平移预览带能力。重置条目列表、指针按下时同步清零累积量。
 - **验证**：新增 `Filmstrip_mouse_wheel_switches_previous_and_next_image`（Headless 平台 `HeadlessWindow.WheelNotches` 向下/向上各一格），确认下一张与回退到原图。
+
+---
+
+## 23. v0.18 打开速度优化（P0–P2）
+
+### P0 单文件目标先显示，同目录后台补齐
+
+- `OpenSingleFileAsync` 不再 `await` 全目录 `EnumerateFolder` + `InspectAllAsync` 后才打开查看器：
+  - 立即用 `MediaItem.FromPath(fullPath)` 建立单位置 `Entries`，设置 `LibrarySource.Folder` / `FolderPath` / 标题并 `EnterViewer(0)`，目标图片尽快开始 `LoadActive` 解码；
+  - `CancelFolderFill` 使用独立 `_folderFillCts` + `_folderFillGen`，不与 `EnterViewer` 会调用的 `CancelScan` 冲突；`LoadFolderAsync`、`LoadItemsAsync`、新的单文件打开和 `Shutdown` 都会取消旧的后台补齐任务；
+  - 后台 `Task.Run` 完成目录枚举（继承“查看子文件夹”设置快照），确保目标文件在列表中（即使扩展名/属性被扫描过滤也补入），调用现有 `InspectAllAsync`，通过 `Post` 回到 UI 线程执行 `ApplySingleFileFolderEntries`；
+  - 合并时先记录当前活动项的 ID/路径，再用当前 `Sort` 排序并更新 `Entries`，在查看器状态下把 `ActiveIndex`/`SelectedId` 映射到新索引，保持当前图片不重新加载；如果后台完成时已返回图库（`ActiveIndex=-1`）则只更新列表不强制进入查看器；`_folderFillGen` 不匹配或取消时丢弃过期结果。
+- 测试 `Opening_file_loads_siblings_and_opens_selected_image` 改为先等待目标标题显示，再等待同目录数量补齐为 2，覆盖渐进加载路径。
