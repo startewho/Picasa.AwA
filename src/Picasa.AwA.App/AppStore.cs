@@ -27,6 +27,15 @@ public sealed class AppStore
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _folderFillCts;
     private int _folderFillGen;
+    private readonly ConcurrentQueue<MediaItem> _inspectQueue = new();
+    private readonly ConcurrentDictionary<string, byte> _inspectRequested = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _inspectFixedGate;
+    private readonly SemaphoreSlim _inspectSlowGate;
+    private readonly object _inspectWakeLock = new();
+    private TaskCompletionSource<bool>? _inspectWake;
+    private CancellationTokenSource? _inspectCts = new();
+    private int _inspectEpoch;
+    private int _inspectWorkersStarted;
     private CancellationTokenSource? _docCts;
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
@@ -45,6 +54,9 @@ public sealed class AppStore
     {
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
         _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220);
+        int fixedConcurrency = mobile ? 2 : Math.Clamp(Environment.ProcessorCount, 2, 4);
+        _inspectFixedGate = new SemaphoreSlim(fixedConcurrency, fixedConcurrency);
+        _inspectSlowGate = new SemaphoreSlim(2, 2);
         Stage.DetailRequested += OnDetailRequested;
     }
 
@@ -344,6 +356,138 @@ public sealed class AppStore
         _folderFillCts = null;
     }
 
+    private void ResetLazyInspection()
+    {
+        try { _inspectCts?.Cancel(); } catch { }
+        _inspectCts?.Dispose();
+        _inspectCts = new CancellationTokenSource();
+        _inspectEpoch++;
+        _inspectWorkersStarted = 0;
+        _inspectRequested.Clear();
+        while (_inspectQueue.TryDequeue(out _)) { }
+        WakeInspectWorkers();
+    }
+
+    private void CancelLazyInspection()
+    {
+        try { _inspectCts?.Cancel(); } catch { }
+        _inspectCts?.Dispose();
+        _inspectCts = null;
+        _inspectEpoch++;
+        _inspectWorkersStarted = 0;
+        _inspectRequested.Clear();
+        while (_inspectQueue.TryDequeue(out _)) { }
+        WakeInspectWorkers();
+    }
+
+    /// <summary>
+    /// Queues header inspection for a visible/needed entry on a low-priority background worker. Called by
+    /// GridCell/Filmstrip so only visible-range images pay header parsing instead of the whole folder.
+    /// </summary>
+    internal void RequestInspect(MediaItem item)
+    {
+        var cts = _inspectCts;
+        if (cts is null || cts.IsCancellationRequested) return;
+        if (!_inspectRequested.TryAdd(item.Id, 0)) return;
+        _inspectQueue.Enqueue(item);
+        WakeInspectWorkers();
+        if (Interlocked.Exchange(ref _inspectWorkersStarted, 1) == 0)
+        {
+            int epoch = _inspectEpoch;
+            var ct = cts.Token;
+            for (int i = 0; i < 4; i++) _ = Task.Run(() => InspectWorkerAsync(epoch, ct));
+        }
+    }
+
+    private void WakeInspectWorkers()
+    {
+        TaskCompletionSource<bool>? wake;
+        lock (_inspectWakeLock)
+        {
+            wake = _inspectWake;
+            _inspectWake = null;
+        }
+        wake?.TrySetResult(true);
+    }
+
+    private Task WaitForInspectWakeAsync(CancellationToken ct)
+    {
+        Task waitTask;
+        lock (_inspectWakeLock)
+        {
+            if (!_inspectQueue.IsEmpty) return Task.CompletedTask;
+            _inspectWake ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            waitTask = _inspectWake.Task;
+        }
+        return waitTask.WaitAsync(ct);
+    }
+
+    private async Task InspectWorkerAsync(int epoch, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (!_inspectQueue.TryDequeue(out var item))
+                {
+                    await WaitForInspectWakeAsync(ct).ConfigureAwait(false);
+                    continue;
+                }
+                // Do not compete with the foreground image decode; after Ready/Error the visible entries inspect.
+                while (Phase.Peek() == DocumentPhase.Loading && !ct.IsCancellationRequested)
+                    await Task.Delay(25, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) break;
+                var gate = IsSlowStoragePath(item.FilePath) ? _inspectSlowGate : _inspectFixedGate;
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                MediaScanResult scan;
+                try { scan = await _codec.InspectAsync(item, readMetadata: false, ct).ConfigureAwait(false); }
+                finally { gate.Release(); }
+                if (ct.IsCancellationRequested) break;
+                var updated = scan.IsOk
+                    ? new MediaEntry(item, scan.Header, scan.Exif, null)
+                    : new MediaEntry(item, null, ExifInfo.Empty, scan.Error ?? "无法读取");
+                Post(() =>
+                {
+                    if (epoch != _inspectEpoch || ct.IsCancellationRequested) return;
+                    UpdateEntryInspection(item.Id, updated, onlyIfUninspected: true);
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private static bool IsSlowStoragePath(string? path)
+    {
+        if (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser()) return true;
+        if (string.IsNullOrEmpty(path)) return true;
+        try
+        {
+            if (path!.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+            string? root = Path.GetPathRoot(path);
+            if (!string.IsNullOrEmpty(root))
+            {
+                var type = new DriveInfo(root).DriveType;
+                if (type is DriveType.Network or DriveType.Removable or DriveType.CDRom) return true;
+            }
+        }
+        catch { return true; }
+        return false;
+    }
+
+    private void UpdateEntryInspection(string id, MediaEntry updated, bool onlyIfUninspected)
+    {
+        var entries = Entries.Peek();
+        int index = -1;
+        for (int i = 0; i < entries.Count; i++)
+            if (string.Equals(entries[i].Item.Id, id, StringComparison.Ordinal)) { index = i; break; }
+        if (index < 0) return;
+        if (onlyIfUninspected && entries[index].IsInspected) return;
+        var next = new MediaEntry[entries.Count];
+        for (int i = 0; i < entries.Count; i++) next[i] = i == index ? updated : entries[i];
+        Entries.Value = next;
+    }
+
     private void StopDocumentWork()
     {
         _docGen++;
@@ -388,6 +532,7 @@ public sealed class AppStore
     {
         _docGen++;
         StopDocumentWork();
+        ResetLazyInspection();
         CloseContextMenu();
         if (IsDragOver.Peek()) IsDragOver.Value = false;
         StopSlideshow();
@@ -427,24 +572,22 @@ public sealed class AppStore
         Stage.SetEmpty();
         try
         {
-            var items = await Task.Run(() => EnumerateFolder(path, includeSubfolders, ct), ct).ConfigureAwait(false);
+            // Enumerate in batches and push pending tiles as they are discovered; the viewer opens as soon as
+            // enumeration finishes without waiting for every image header to be inspected.
+            var items = await Task.Run(() => EnumerateFolderBatched(path, includeSubfolders, ct, batch =>
+            {
+                if (ct.IsCancellationRequested) return;
+                Post(() => AppendPendingFolderBatch(ct, path, batch));
+            }), ct).ConfigureAwait(false);
             if (ct.IsCancellationRequested) return;
+            var scanned = items.ToArray();
             Post(() =>
             {
                 if (ct.IsCancellationRequested) return;
-                Entries.Value = items.Select(MediaEntry.Pending).ToArray();
-                SelectedId.Value = "";
-                StatusText.Value = items.Count == 0 ? "这个文件夹里没有可查看的图片" : $"正在读取 {items.Count} 张图片的信息…";
-            });
-            var entries = await InspectAllAsync(items, ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested) return;
-            var sorted = SortEntries(entries, Sort.Peek());
-            Post(() =>
-            {
-                if (ct.IsCancellationRequested) return;
+                var sorted = SortEntries(scanned.Select(MediaEntry.Pending).ToArray(), Sort.Peek());
                 Entries.Value = sorted;
                 IsBusy.Value = false;
-                StatusText.Value = Entries.Peek().Count == 0 ? "这个文件夹里没有可查看的图片" : "";
+                StatusText.Value = sorted.Count == 0 ? "这个文件夹里没有可查看的图片" : "";
                 if (sorted.Count > 0)
                 {
                     int focusIndex = focusFilePath is null ? -1 : IndexOfFilePath(sorted, focusFilePath);
@@ -468,13 +611,39 @@ public sealed class AppStore
         }
     }
 
-    private static IReadOnlyList<MediaItem> EnumerateFolder(string path, bool includeSubfolders, CancellationToken ct)
+    private void AppendPendingFolderBatch(CancellationToken ct, string folderPath, IReadOnlyList<MediaItem> batch)
+    {
+        if (ct.IsCancellationRequested || batch.Count == 0) return;
+        if (Source.Peek() != LibrarySource.Folder) return;
+        if (!string.Equals(FolderPath.Peek(), folderPath, FilePathComparison)) return;
+        var existing = Entries.Peek();
+        var combined = new List<MediaEntry>(existing.Count + batch.Count);
+        combined.AddRange(existing);
+        foreach (var item in batch) combined.Add(MediaEntry.Pending(item));
+        Entries.Value = combined.ToArray();
+        StatusText.Value = $"正在扫描文件夹… 已发现 {combined.Count} 张";
+    }
+
+    private const int FolderBatchSize = 64;
+    private const int FolderBatchIntervalMs = 80;
+
+    private static IReadOnlyList<MediaItem> EnumerateFolderBatched(string path, bool includeSubfolders, CancellationToken ct, Action<IReadOnlyList<MediaItem>>? onBatch)
     {
         const int maxItems = 20000;
         var items = new List<MediaItem>();
+        var batch = new List<MediaItem>(FolderBatchSize);
         string folderName = Path.GetFileName(path);
         var pending = new Stack<string>();
         pending.Push(path);
+        var sinceFlush = System.Diagnostics.Stopwatch.StartNew();
+        void Flush()
+        {
+            if (batch.Count == 0) return;
+            var copy = batch.ToArray();
+            batch.Clear();
+            onBatch?.Invoke(copy);
+            sinceFlush.Restart();
+        }
         while (pending.Count > 0 && items.Count < maxItems)
         {
             ct.ThrowIfCancellationRequested();
@@ -492,7 +661,10 @@ public sealed class AppStore
                         var attrs = File.GetAttributes(file);
                         if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                         if ((attrs & FileAttributes.Directory) != 0) continue;
-                        items.Add(MediaItem.FromPath(file, folderName));
+                        var item = MediaItem.FromPath(file, folderName);
+                        items.Add(item);
+                        batch.Add(item);
+                        if (batch.Count >= FolderBatchSize || sinceFlush.ElapsedMilliseconds >= FolderBatchIntervalMs) Flush();
                     }
                     catch { }
                 }
@@ -515,91 +687,35 @@ public sealed class AppStore
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
-        return items.OrderByDescending(i => i.ModifiedUtc).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        Flush();
+        return items;
     }
 
-    private async Task<IReadOnlyList<MediaEntry>> InspectAllAsync(IReadOnlyList<MediaItem> items, CancellationToken ct)
-    {
-        if (items.Count == 0) return Array.Empty<MediaEntry>();
-        using var gate = new SemaphoreSlim(4, 4);
-        var tasks = new Task<MediaEntry>[items.Count];
-        for (int i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            tasks[i] = Task.Run(async () =>
-            {
-                await gate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    var result = await _codec.InspectAsync(item, readMetadata: false, ct).ConfigureAwait(false);
-                    return result.IsOk
-                        ? new MediaEntry(item, result.Header, result.Exif, null)
-                        : new MediaEntry(item, null, ExifInfo.Empty, result.Error ?? "无法读取");
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { return new MediaEntry(item, null, ExifInfo.Empty, "无法读取：" + Short(ex.Message, 60)); }
-                finally { gate.Release(); }
-            }, ct);
-        }
-        try
-        {
-            return await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-    }
-
-    private async Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst, string? openFilePath = null)
+    private Task LoadItemsAsync(IReadOnlyList<MediaItem> items, LibrarySource source, string title, string? folderPath, bool enterFirst, string? openFilePath = null)
     {
         CancelScan();
         CancelFolderFill();
         ResetForLibrary();
-        var scanCts = new CancellationTokenSource();
-        _scanCts = scanCts;
-        var ct = scanCts.Token;
         Source.Value = source;
         FolderPath.Value = folderPath;
         FolderTitle.Value = title;
         SearchQuery.Value = "";
-        IsBusy.Value = true;
-        StatusText.Value = items.Count == 0 ? "这里还没有图片" : $"正在读取 {items.Count} 张图片的信息…";
-        Entries.Value = items.Select(MediaEntry.Pending).ToArray();
+        IsBusy.Value = false;
+        var sorted = SortEntries(items.Select(MediaEntry.Pending).ToArray(), Sort.Peek());
+        Entries.Value = sorted;
         SelectedId.Value = "";
-        try
+        StatusText.Value = sorted.Count == 0 ? "这里还没有图片" : "";
+        if (sorted.Count > 0)
         {
-            var entries = await InspectAllAsync(items, ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested) return;
-            var sorted = SortEntries(entries, Sort.Peek());
-            Post(() =>
+            if (!string.IsNullOrEmpty(openFilePath))
             {
-                if (ct.IsCancellationRequested) return;
-                Entries.Value = sorted;
-                IsBusy.Value = false;
-                StatusText.Value = sorted.Count == 0 ? "这里还没有图片" : "";
-                if (sorted.Count > 0)
-                {
-                    if (!string.IsNullOrEmpty(openFilePath))
-                    {
-                        int target = IndexOfFilePath(sorted, openFilePath!);
-                        if (target >= 0) EnterViewer(target);
-                        else if (enterFirst) EnterViewer(0);
-                    }
-                    else if (enterFirst) EnterViewer(0);
-                }
-            });
+                int target = IndexOfFilePath(sorted, openFilePath!);
+                if (target >= 0) EnterViewer(target);
+                else if (enterFirst) EnterViewer(0);
+            }
+            else if (enterFirst) EnterViewer(0);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Post(() =>
-            {
-                if (ct.IsCancellationRequested) return;
-                IsBusy.Value = false;
-                Toast("读取图片列表失败：" + Short(ex.Message, 80));
-            });
-        }
+        return Task.CompletedTask;
     }
 
     // ------------------------------------------------------------------ library actions
@@ -694,34 +810,36 @@ public sealed class AppStore
         _folderFillCts = cts;
         int fillGen = _folderFillGen;
         var ct = cts.Token;
-        _ = Task.Run(async () =>
+        _ = Task.Run(() =>
         {
             try
             {
-                var scanned = EnumerateFolder(folder, includeSubfolders, ct);
-                var list = scanned.ToList();
-                if (!list.Any(i => IsSameFilePath(i.FilePath, fullPath))) list.Add(target);
-                var inspected = await InspectAllAsync(list, ct).ConfigureAwait(false);
-                if (ct.IsCancellationRequested) return;
-                Post(() => ApplySingleFileFolderEntries(fillGen, fullPath, inspected, cts, ct));
+                EnumerateFolderBatched(folder, includeSubfolders, ct, batch => Post(() => MergeSiblingBatch(fillGen, batch, fullPath, cts, ct)));
+                if (!ct.IsCancellationRequested) Post(() => CompleteSingleFileFolderFill(fillGen, cts, ct));
             }
             catch (OperationCanceledException) { }
             catch { }
         }, ct);
     }
 
-    private void ApplySingleFileFolderEntries(int gen, string fullPath, IReadOnlyList<MediaEntry> inspected, CancellationTokenSource source, CancellationToken ct)
+    private void MergeSiblingBatch(int gen, IReadOnlyList<MediaItem> batch, string fallbackPath, CancellationTokenSource source, CancellationToken ct)
     {
         if (gen != _folderFillGen || ct.IsCancellationRequested) return;
-        if (ReferenceEquals(_folderFillCts, source))
+        if (batch.Count == 0) return;
+        var current = Entries.Peek();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in current) seen.Add(entry.Item.Id);
+        var combined = new List<MediaEntry>(current.Count + batch.Count);
+        combined.AddRange(current);
+        foreach (var item in batch)
         {
-            _folderFillCts = null;
-            source.Dispose();
+            if (!seen.Add(item.Id)) continue;
+            combined.Add(MediaEntry.Pending(item));
         }
-        if (inspected.Count == 0) return;
+        if (combined.Count == current.Count) return;
         string? activeId = ActiveItem()?.Id;
         string? activePath = ActiveItem()?.FilePath;
-        var sorted = SortEntries(inspected, Sort.Peek());
+        var sorted = SortEntries(combined, Sort.Peek());
         Entries.Value = sorted;
         int activeIndex = -1;
         if (!string.IsNullOrEmpty(activePath)) activeIndex = IndexOfFilePath(sorted, activePath!);
@@ -730,11 +848,8 @@ public sealed class AppStore
             for (int i = 0; i < sorted.Count; i++)
                 if (string.Equals(sorted[i].Item.Id, activeId, StringComparison.Ordinal)) { activeIndex = i; break; }
         }
-        if (activeIndex < 0)
-        {
-            if (activeId is not null || activePath is not null)
-                activeIndex = IndexOfFilePath(sorted, fullPath);
-        }
+        if (activeIndex < 0 && (activeId is not null || activePath is not null))
+            activeIndex = IndexOfFilePath(sorted, fallbackPath);
         if (Screen.Peek() == AppScreen.Viewer && activeIndex >= 0)
         {
             if (ActiveIndex.Peek() != activeIndex) ActiveIndex.Value = activeIndex;
@@ -742,13 +857,22 @@ public sealed class AppStore
         }
         else if (Screen.Peek() == AppScreen.Viewer && activeIndex < 0)
         {
-            // The active item disappeared (rare); fall back to the opened target if it is still listed.
-            int targetIndex = IndexOfFilePath(sorted, fullPath);
+            int targetIndex = IndexOfFilePath(sorted, fallbackPath);
             if (targetIndex >= 0)
             {
                 ActiveIndex.Value = targetIndex;
                 SelectedId.Value = sorted[targetIndex].Item.Id;
             }
+        }
+    }
+
+    private void CompleteSingleFileFolderFill(int gen, CancellationTokenSource source, CancellationToken ct)
+    {
+        if (gen != _folderFillGen || ct.IsCancellationRequested) return;
+        if (ReferenceEquals(_folderFillCts, source))
+        {
+            _folderFillCts = null;
+            source.Dispose();
         }
     }
 
@@ -1446,6 +1570,7 @@ public sealed class AppStore
                     Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction, levels: decoded.Levels);
                     SetPhase(DocumentPhase.Ready);
                     CurrentFrameIndex.Value = 0;
+                    UpdateEntryInspection(item.Id, new MediaEntry(item, header, frameResult.Exif, null), onlyIfUninspected: false);
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
                     if (InfoOpen.Peek()) StartActiveMetadataLoad(gen, item);
@@ -1496,9 +1621,11 @@ public sealed class AppStore
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested) return;
+                    string error = FriendlyError(item, ex);
                     SetPhase(DocumentPhase.Error);
-                    DocumentError.Value = FriendlyError(item, ex);
+                    DocumentError.Value = error;
                     IsAnimationPlaying.Value = false;
+                    UpdateEntryInspection(item.Id, new MediaEntry(item, null, ExifInfo.Empty, error), onlyIfUninspected: false);
                     Stage.SetEmpty(Stage.Bitmap);
                 });
             }
@@ -2196,6 +2323,7 @@ public sealed class AppStore
     {
         CancelScan();
         CancelFolderFill();
+        CancelLazyInspection();
         _docGen++;
         _animGen++;
         StopDocumentWork();

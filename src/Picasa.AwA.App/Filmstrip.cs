@@ -32,6 +32,7 @@ internal sealed class Filmstrip : Component
     private readonly Dictionary<string, Bitmap> _bitmaps = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly HashSet<string> _failed = new(StringComparer.Ordinal);
+    private readonly List<string> _entryIds = new();
     private CancellationTokenSource _loadCts = new();
     private bool _attached;
     private bool _lightTheme;
@@ -126,7 +127,16 @@ internal sealed class Filmstrip : Component
         _lightTheme = store.IsLightTheme.Value;
         UseEffect(() =>
         {
-            ResetForEntries();
+            bool sameOrder = _entries.Count == _entryIds.Count;
+            if (sameOrder)
+            {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    if (!string.Equals(_entries[i].Item.Id, _entryIds[i], StringComparison.Ordinal)) { sameOrder = false; break; }
+                }
+            }
+            if (sameOrder) InvalidateStrip();
+            else ResetForEntries();
             return (Action?)null;
         }, _entries);
         UseEffect(() =>
@@ -170,6 +180,8 @@ internal sealed class Filmstrip : Component
         _bitmaps.Clear();
         _loading.Clear();
         _failed.Clear();
+        _entryIds.Clear();
+        for (int i = 0; i < _entries.Count; i++) _entryIds.Add(_entries[i].Item.Id);
         _scrollX = 0;
         _lastLoadFirst = -1;
         _lastLoadLast = -2;
@@ -324,6 +336,7 @@ internal sealed class Filmstrip : Component
         for (int i = first; i <= last; i++)
         {
             var entry = _entries[i];
+            if (!entry.IsInspected && i != _activeIndex) _store.RequestInspect(entry.Item);
             var item = entry.Item;
             if (_bitmaps.ContainsKey(item.Id) || _loading.Contains(item.Id) || _failed.Contains(item.Id)) continue;
             if (entry.Error is not null && entry.Header is null)

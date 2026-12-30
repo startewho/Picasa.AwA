@@ -929,6 +929,50 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task Lazy_inspection_populates_visible_entry_on_demand()
+    {
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        Reactive.CurrentThreadDispatcher = null;
+        var store = new AppStore();
+        try
+        {
+            var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"));
+            store.Entries.Value = [new MediaEntry(item, null, ExifInfo.Empty, null)];
+            Assert.False(store.Entries.Peek()[0].IsInspected);
+            store.RequestInspect(item);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 5000)
+            {
+                store.DrainPosted();
+                if (store.Entries.Peek()[0].IsInspected) break;
+                await System.Threading.Tasks.Task.Delay(20);
+            }
+            Assert.True(store.Entries.Peek()[0].IsInspected, "lazy inspection did not complete");
+            Assert.Equal("png", store.Entries.Peek()[0].Header?.FormatId);
+            Assert.Equal(320, store.Entries.Peek()[0].Header?.Width);
+        }
+        finally
+        {
+            store.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+        }
+    }
+
+    [Fact]
+    public void Visible_grid_entries_are_lazily_inspected()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+        var store = StoreOf(s);
+        Assert.True(PumpUntil(s, () => store.Entries.Peek().Any(e => e.Item.Name == "b-photo.jpg" && e.IsInspected && e.Header?.FormatId == "jpeg"), 12000),
+            "visible grid cells did not request lazy header inspection");
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void Opening_file_loads_siblings_and_opens_selected_image()
     {
         string dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "open-file-" + Guid.NewGuid().ToString("N"));

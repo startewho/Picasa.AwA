@@ -8,6 +8,10 @@
 - **P1a 目标图片一次打开 + 元数据懒加载**：新增 `ImageCodecService.DecodeFirstFrameWithInfoAsync`，在同一个 `ImageDecoder` 会话内完成头信息构建与首帧解码；`LoadActive` 不再先 `InspectAsync(readMetadata:true)` 再 `DecodeFrameToBitmapAsync` 两次打开文件。EXIF/ICC/XMP 元数据改为在信息面板打开时（或解码完成后信息面板已打开时）由 `StartActiveMetadataLoad` 后台解析并更新 `ActiveHeader`/`ActiveExif`；`ToggleInfo`/`SetInfoOpen` 统一触发该懒加载。
 - **P1b 视口自适应预览预算 + 后台构建显示金字塔**：`StageController.PreviewDecodeBudget()` 按当前舞台视口物理像素 × 1.75 计算初始解码预算（桌面范围 1.5 MP–8 MP，移动/浏览器 1 MP–3 MP），不再固定 8 MP/3 MP；`CanUpgrade` 改为比较实际解码像素与源像素（且源 ≤ `DisplayPixels`），放大时仍可从低预算预览升级到完整清晰度。`LoadActive` 首帧解码不构建金字塔，先 `Post` 提交首帧显示，再用 `CloneBitmapForDisplayLevels` 快照在后台构建 `BitmapPyramid`，通过 `StageController.AttachDisplayLevels` 在当前位图仍匹配时挂载，切换图片时自动丢弃过期层级。
 - **P1c 主图优先：缩略图解码暂停与预加载收缩**：`ThumbnailService.SetForegroundBusy` 配合异步等待门在 `DocumentPhase.Loading` 期间暂停新的缩略图解码（内存/磁盘缓存命中不受影响），主图 `Ready`/`Error`/`Idle` 后恢复；`AppStore.SetPhase` 统一维护该状态；胶片带预加载范围从可见范围 ±4 缩为 ±2，减少同时排队解码的缩略图数量。
+- **P2 渐进枚举 + 可见范围懒检查 + 自适应并发**：
+  - `EnumerateFolderBatched` 按 64 张或 80ms 分批回调，`LoadFolderAsync` 通过 `AppendPendingFolderBatch` 逐步追加待处理条目，枚举完成即排序并可进入查看器，不再等待全目录头检查；`LoadItemsAsync` 直接以 `MediaEntry.Pending` 列表显示/打开。
+  - 单文件后台补齐 `OpenSingleFileAsync` 使用相同的分批枚举，`MergeSiblingBatch` 每批增量合并到 `Entries` 并保持当前活动图片；`CompleteSingleFileFolderFill` 收尾释放后台任务。
+  - 文件夹/列表不再全量 `InspectAllAsync`：只有可见的 `GridCell` 与 `Filmstrip`（跳过当前活动项）通过 `RequestInspect` 加入低优先级队列；`InspectWorkerAsync` 在 `Phase.Loading` 期间等待主图完成，之后按存储类型获取自适应并发门（本机固定盘按 CPU 2–4、网络/可移动/流式来源 2）；检查结果通过 `UpdateEntryInspection` 回填 `Entries`；`Filmstrip` 仅在条目 ID 顺序变化时重置缩略图缓存，头信息回填不会清空已加载缩略图。新增 `Lazy_inspection_populates_visible_entry_on_demand` 与 `Visible_grid_entries_are_lazily_inspected` 测试。
 
 ## v0.17 底部预览带滚轮切换图片
 

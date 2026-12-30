@@ -65,6 +65,7 @@ internal sealed class GridCell : Component
     {
         if (Entry is null || _store is null) return;
         _loadedId = Entry.Item.Id;
+        if (!Entry.IsInspected) _store.RequestInspect(Entry.Item);
         if (Entry.Error is not null)
         {
             _failed.Value = true;

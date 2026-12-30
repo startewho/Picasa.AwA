@@ -985,3 +985,11 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - `AppStore.SetPhase(phase)` 统一设置 `Phase.Value` 并调用 `_thumbnails.SetForegroundBusy(phase == DocumentPhase.Loading)`，覆盖 `ResetForLibrary`、`LoadActive`、多页切换 `ChangeFrame` 等所有 Phase 变更点。
 - `Filmstrip.LoadVisible` 预加载范围由 `GetRange(4)` 调整为 `GetRange(2)`，减少底部预览带一次性排队的缩略图数量。
 - 新增 `ImagingTests.Thumbnail_decodes_pause_while_foreground_image_is_loading` 验证暂停期间加载不完成、恢复后正常返回。
+
+### P2 渐进枚举、懒检查与自适应低优先级并发
+
+- **批量枚举**：`EnumerateFolderBatched` 保留既有隐藏/系统/重解析点过滤与 20000 上限，每累计 64 张或超过 80ms 就回调一批副本；`LoadFolderAsync` 在后台线程枚举并 `Post(AppendPendingFolderBatch)` 逐步追加待处理条目，枚举完成后一次性按当前排序更新并进入查看器（`focusFilePath` / `AutoOpenIndex` / `enterFirst`），不再等待全目录 `InspectAsync`。`LoadItemsAsync` 直接生成待处理列表并排序，按 `openFilePath`/`enterFirst` 立即进入查看器。
+- **单文件后台补齐增量合并**：`OpenSingleFileAsync` 的后台任务改用 `EnumerateFolderBatched`，每批通过 `MergeSiblingBatch` 与当前 `Entries` 合并（按 `MediaItem.Id` 去重、保持活动项映射，处理图库/查看器两种状态）；枚举完成调用 `CompleteSingleFileFolderFill` 释放 `_folderFillCts`。
+- **可见范围懒检查**：`ResetLazyInspection` / `CancelLazyInspection` 管理 `_inspectQueue`、`_inspectRequested`、`_inspectEpoch` 与 `_inspectCts`；`RequestInspect` 仅由可见 `GridCell`（`StartLoad`）与非活动 `Filmstrip.LoadVisible` 条目调用。`InspectWorkerAsync` 最多 4 个工作协程，处理前等待 `Phase != Loading`，按 `IsSlowStoragePath` 选择自适应并发门（固定盘 `Clamp(ProcessorCount,2,4)`、移动端 2；网络/可移动/光驱/无路径流式来源使用 2 并发慢门）；检查完成的 `MediaEntry` 通过 `UpdateEntryInspection` 回填（懒检查仅在原条目未检查时覆盖）。`LoadActive` 解码完成/失败也把活动项 Header/错误写回 `Entries`。
+- **Filmstrip 结构感知**：记录 `_entryIds`，`Entries` 变化时仅比较 ID 顺序；仅 header/error 回填（ID 顺序不变）时只 `InvalidateStrip()`，不清空缩略图位图缓存；新增/删除/重排才 `ResetForEntries()`。
+- **验证**：新增 `FeatureTests.Lazy_inspection_populates_visible_entry_on_demand`（直接队列懒检查得到 PNG 320px Header）与 `Visible_grid_entries_are_lazily_inspected`（图库可见 GridCell 请求并回填 JPEG Header），全部测试通过。
