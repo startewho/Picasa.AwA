@@ -378,6 +378,12 @@ public sealed class AppStore
         IsAnimationPlaying.Value = false;
     }
 
+    private void SetPhase(DocumentPhase phase)
+    {
+        Phase.Value = phase;
+        _thumbnails.SetForegroundBusy(phase == DocumentPhase.Loading);
+    }
+
     private void ResetForLibrary()
     {
         _docGen++;
@@ -389,7 +395,7 @@ public sealed class AppStore
         ActiveIndex.Value = -1;
         InfoOpen.Value = false;
         SelectedId.Value = "";
-        Phase.Value = DocumentPhase.Idle;
+        SetPhase(DocumentPhase.Idle);
         DocumentError.Value = "";
         ActiveHeader.Value = null;
         ActiveExif.Value = ExifInfo.Empty;
@@ -1392,7 +1398,7 @@ public sealed class AppStore
         var cts = new CancellationTokenSource();
         _docCts = cts;
         var ct = cts.Token;
-        Phase.Value = DocumentPhase.Loading;
+        SetPhase(DocumentPhase.Loading);
         DocumentError.Value = "";
         FrameNote.Value = "";
         CurrentFrameIndex.Value = 0;
@@ -1438,7 +1444,7 @@ public sealed class AppStore
                     bool canUpgrade = CanUpgrade(decoded);
                     double fraction = decoded.SourceWidth > 0 ? (double)decoded.Width / decoded.SourceWidth : 1.0;
                     Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction, levels: decoded.Levels);
-                    Phase.Value = DocumentPhase.Ready;
+                    SetPhase(DocumentPhase.Ready);
                     CurrentFrameIndex.Value = 0;
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
@@ -1490,7 +1496,7 @@ public sealed class AppStore
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested) return;
-                    Phase.Value = DocumentPhase.Error;
+                    SetPhase(DocumentPhase.Error);
                     DocumentError.Value = FriendlyError(item, ex);
                     IsAnimationPlaying.Value = false;
                     Stage.SetEmpty(Stage.Bitmap);
@@ -1677,7 +1683,7 @@ public sealed class AppStore
         int fgen = ++_frameGen;
         int docGen = _docGen;
         var item = ActiveEntryItem();
-        Phase.Value = DocumentPhase.Loading;
+        SetPhase(DocumentPhase.Loading);
         DocumentError.Value = "";
         _ = Task.Run(async () =>
         {
@@ -1696,7 +1702,7 @@ public sealed class AppStore
                     FrameNote.Value = BuildDecodeNote(loaded, upgraded: false);
                     double fraction = loaded.SourceWidth > 0 ? (double)loaded.Width / loaded.SourceWidth : 1.0;
                     Stage.SetImage(loaded.Bitmap, loaded.Width, loaded.Height, placeholder: false, preserveView: header.FrameKind != FrameKind.IconSizes, ownsBitmap: true, canUpgradeDetail: CanUpgrade(loaded), decodedFraction: fraction, levels: loaded.Levels);
-                    Phase.Value = DocumentPhase.Ready;
+                    SetPhase(DocumentPhase.Ready);
                 });
             }
             catch (OperationCanceledException) { decoded?.DisposeAll(); }
@@ -1706,7 +1712,7 @@ public sealed class AppStore
                 Post(() =>
                 {
                     if (fgen != _frameGen || docGen != _docGen) return;
-                    Phase.Value = DocumentPhase.Error;
+                    SetPhase(DocumentPhase.Error);
                     DocumentError.Value = FriendlyError(item, ex);
                 });
             }

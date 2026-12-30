@@ -316,7 +316,7 @@ internal sealed class Filmstrip : Component
     private void LoadVisible(bool force = false)
     {
         if (!_attached || !_hasLayout || _store is null) return;
-        GetRange(4, out int first, out int last);
+        GetRange(2, out int first, out int last);
         if (!force && first == _lastLoadFirst && last == _lastLoadLast) return;
         _lastLoadFirst = first;
         _lastLoadLast = last;

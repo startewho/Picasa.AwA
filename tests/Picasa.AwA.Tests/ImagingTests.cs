@@ -127,6 +127,26 @@ public sealed class ImagingTests
     }
 
     [Fact]
+    public async Task Thumbnail_decodes_pause_while_foreground_image_is_loading()
+    {
+        var codec = new ImageCodecService();
+        var service = new ThumbnailService(codec, null);
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"));
+        service.SetForegroundBusy(true);
+        var pending = service.LoadAsync(item, 96);
+        await Task.Delay(80);
+        Assert.False(pending.IsCompleted, "thumbnail decode should wait while foreground is busy");
+        service.SetForegroundBusy(false);
+        var bitmap = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.NotNull(bitmap);
+            Assert.True(bitmap!.Width <= 96 && bitmap.Height <= 96);
+        }
+        finally { bitmap?.Dispose(); service.Dispose(); }
+    }
+
+    [Fact]
     public async Task Thumbnails_load_for_every_valid_format_and_cache_in_memory_and_on_disk()
     {
         var cacheDir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "thumbs-" + Guid.NewGuid().ToString("N"));

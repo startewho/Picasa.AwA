@@ -7,6 +7,7 @@
 - **P0 单文件先打开、后台补齐同目录**：`OpenSingleFileAsync` 立即以目标图片建立临时列表并进入查看器，目标图片不再等待整目录 `InspectAllAsync`；目录枚举与其他图片头信息检查转到后台任务，完成后按排序结果合并 `Entries`，并通过图片 ID/路径保持当前活动图片（目标图或用户当前项）选中，不重新解码当前图片。新增 `CancelFolderFill` 在切换内容/关闭时取消旧的后台补齐任务。
 - **P1a 目标图片一次打开 + 元数据懒加载**：新增 `ImageCodecService.DecodeFirstFrameWithInfoAsync`，在同一个 `ImageDecoder` 会话内完成头信息构建与首帧解码；`LoadActive` 不再先 `InspectAsync(readMetadata:true)` 再 `DecodeFrameToBitmapAsync` 两次打开文件。EXIF/ICC/XMP 元数据改为在信息面板打开时（或解码完成后信息面板已打开时）由 `StartActiveMetadataLoad` 后台解析并更新 `ActiveHeader`/`ActiveExif`；`ToggleInfo`/`SetInfoOpen` 统一触发该懒加载。
 - **P1b 视口自适应预览预算 + 后台构建显示金字塔**：`StageController.PreviewDecodeBudget()` 按当前舞台视口物理像素 × 1.75 计算初始解码预算（桌面范围 1.5 MP–8 MP，移动/浏览器 1 MP–3 MP），不再固定 8 MP/3 MP；`CanUpgrade` 改为比较实际解码像素与源像素（且源 ≤ `DisplayPixels`），放大时仍可从低预算预览升级到完整清晰度。`LoadActive` 首帧解码不构建金字塔，先 `Post` 提交首帧显示，再用 `CloneBitmapForDisplayLevels` 快照在后台构建 `BitmapPyramid`，通过 `StageController.AttachDisplayLevels` 在当前位图仍匹配时挂载，切换图片时自动丢弃过期层级。
+- **P1c 主图优先：缩略图解码暂停与预加载收缩**：`ThumbnailService.SetForegroundBusy` 配合异步等待门在 `DocumentPhase.Loading` 期间暂停新的缩略图解码（内存/磁盘缓存命中不受影响），主图 `Ready`/`Error`/`Idle` 后恢复；`AppStore.SetPhase` 统一维护该状态；胶片带预加载范围从可见范围 ±4 缩为 ±2，减少同时排队解码的缩略图数量。
 
 ## v0.17 底部预览带滚轮切换图片
 

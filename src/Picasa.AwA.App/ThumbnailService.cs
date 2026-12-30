@@ -29,6 +29,8 @@ public sealed class ThumbnailService
     private readonly LinkedList<CacheEntry> _lru = new();
     private readonly int _maxEntries;
     private bool _disposed;
+    private bool _foregroundBusy;
+    private TaskCompletionSource<bool>? _resumeSignal;
 
     public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 220)
     {
@@ -41,6 +43,44 @@ public sealed class ThumbnailService
         if (_cacheDirectory is not null)
         {
             try { Directory.CreateDirectory(_cacheDirectory); } catch { _cacheDirectory = null; }
+        }
+    }
+
+    /// <summary>
+    /// Pauses new thumbnail decodes while the main image is loading so filmstrip/grid work does not compete with
+    /// the foreground decode; cached bitmaps and already-running decodes are unaffected.
+    /// </summary>
+    public void SetForegroundBusy(bool busy)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _foregroundBusy == busy) return;
+            _foregroundBusy = busy;
+            if (busy)
+            {
+                _resumeSignal ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            else
+            {
+                _resumeSignal?.TrySetResult(true);
+                _resumeSignal = null;
+            }
+        }
+    }
+
+    private async Task WaitForForegroundAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            Task? wait;
+            lock (_gate)
+            {
+                if (_disposed) throw new OperationCanceledException(ct);
+                wait = _foregroundBusy ? (_resumeSignal ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).Task : null;
+            }
+            if (wait is null) return;
+            await wait.WaitAsync(ct).ConfigureAwait(false);
         }
     }
 
@@ -113,8 +153,18 @@ public sealed class ThumbnailService
         }
 
         // Bound concurrent heavy decodes: large formats without native scaling can transiently hold a full frame.
+        // While the main viewer image is loading, thumbnails wait instead of competing for CPU/IO.
         Bitmap? bmp = null;
-        await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+        while (true)
+        {
+            await WaitForForegroundAsync(ct).ConfigureAwait(false);
+            await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+            bool allowed;
+            lock (_gate) allowed = !_disposed && !_foregroundBusy;
+            if (allowed) break;
+            _decodeGate.Release();
+            if (_disposed) throw new OperationCanceledException(ct);
+        }
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -223,6 +273,8 @@ public sealed class ThumbnailService
         {
             if (_disposed) return;
             _disposed = true;
+            _resumeSignal?.TrySetResult(true);
+            _resumeSignal = null;
             entries = new List<CacheEntry>(_lru);
             _memory.Clear();
             _lru.Clear();

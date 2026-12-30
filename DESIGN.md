@@ -978,3 +978,10 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - `StageController.PreviewDecodeBudget()`：视口未测量时按 1600×1000 估算；按 `width × height × dpr² × 1.75` 计算，桌面 clamp 到 1.5 MP–`AppLimits.PreviewPixels`(8 MP)，移动/浏览器 clamp 到 1 MP–3 MP。`LoadActive` 在 UI 线程取预算后传入 `DecodeFirstFrameWithInfoAsync`。
 - `CanUpgrade` 不再比较固定 `AppLimits.PreviewPixels`，改为 `WasDownscaled && decodedPixels < sourcePixels && sourcePixels <= AppLimits.DisplayPixels`，确保预算降低后所有可完整解码的降采样预览在放大到 100% 时仍触发 `UpgradeResolutionAsync`。
 - 首帧关键路径不再同步构建 `BitmapPyramid`：`DecodeFirstFrameWithInfoAsync` 增加 `buildDisplayLevels` 可选参数（默认 true 保持直接调用兼容），`LoadActive` 传 false；提交显示 Post 前只复制一份 `CloneBitmapForDisplayLevels` 快照（避免切换图片时被 `Stage` 回收产生竞态），提交首帧后在同一后台任务中用 `ImageCodecService.BuildDisplayLevels` 构建层级，完成后通过 `StageController.AttachDisplayLevels(owner, levels)` 在当前 owned bitmap 仍匹配时安装，过期则直接释放。`Decode_first_frame_returns_header_and_bitmap_in_one_open` 增加无层级 + 快照后台构建断言。
+
+### P1c 缩略图让位于主图解码
+
+- `ThumbnailService` 新增 `SetForegroundBusy(bool)`：内部 `_foregroundBusy` + `TaskCompletionSource` 信号；`WaitForForegroundAsync` 在进入 `_decodeGate` 前等待，并在拿到 gate 后再次确认非忙碌（否则释放 gate 重新等待），避免主图 Loading 期间启动新的缩略图解码；内存/磁盘缓存命中在等待前直接返回，不受暂停影响；`Dispose` 释放所有等待者。
+- `AppStore.SetPhase(phase)` 统一设置 `Phase.Value` 并调用 `_thumbnails.SetForegroundBusy(phase == DocumentPhase.Loading)`，覆盖 `ResetForLibrary`、`LoadActive`、多页切换 `ChangeFrame` 等所有 Phase 变更点。
+- `Filmstrip.LoadVisible` 预加载范围由 `GetRange(4)` 调整为 `GetRange(2)`，减少底部预览带一次性排队的缩略图数量。
+- 新增 `ImagingTests.Thumbnail_decodes_pause_while_foreground_image_is_loading` 验证暂停期间加载不完成、恢复后正常返回。
