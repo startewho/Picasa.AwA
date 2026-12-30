@@ -41,7 +41,7 @@
 
 ### 0.8 亮色 / 暗色主题（工具栏切换）
 
-- **状态与持久化**：`AppStore.IsLightTheme`（`State<bool>`）；偏好以 `THEME\tlight|dark` 写入应用数据 `lists.txt`，启动时恢复；`PicasaApplication.ForceLightTheme` 仅作无头预览/测试注入。
+- **状态与持久化**：`AppStore.IsLightTheme`（`State<bool>`）；偏好以 `[General] theme=light|dark` 写入应用数据 `settings.ini`（v0.23 起），启动时恢复；`PicasaApplication.ForceLightTheme` 仅作无头预览/测试注入。
 - **切换入口**：图库顶栏与查看器顶栏均有太阳/月亮图标按钮（`data-label` 为“切换到亮色主题/切换到暗色主题”），点击 `AppStore.ToggleTheme()`，桌面端保留到窗口关闭。
 - **三层同步**：
   1. **Arc**：`ArcTheme.Apply(t => (light ? t.Light() : t.Dark()).Accent(ArcAccentPreset.Blue))`，Badge、Tooltip 等 Arc 控件跟随；
@@ -104,7 +104,7 @@
 - **共享 App 的浏览器适配**（均以 `OperatingSystem.IsBrowser()` 判断，不引入单独 UI 分支）：
   - 内存档位归入移动端：预览 3 MP / 完整 8 MP / 动画 1.5 MP，缩略图 LRU 64 条、并发 1；
   - 顶栏/空状态/侧栏/`Ctrl+O` 通过 `CanPickFolder` 统一展示“打开文件夹”和“选择图片文件”；
-  - `LoadInitialAsync` 跳过自动扫描本地“图片”目录；`GetQuickFolders` 返回空；`ConfigureStorage` 跳过磁盘缩略图缓存与 `lists.txt`（关闭页面后最近/收藏/主题不持久化，侧栏提示），`Platform.Paths` 异常时仍回退应用主题；`AppStore.StorageKeyOf` 对无 `FilePath` 的浏览器图片使用临时 item id（文件夹图片为相对路径稳定 id），`_sessionItems` 让收藏/最近查看在当前页面会话内可用；`WindowControls` 在 Browser 返回空 `Fragment`；
+  - `LoadInitialAsync` 跳过自动扫描本地“图片”目录；`GetQuickFolders` 返回空；`ConfigureStorage` 跳过磁盘缩略图缓存与 `settings.ini`（关闭页面后最近/收藏/主题不持久化，侧栏提示），`Platform.Paths` 异常时仍回退应用主题；`AppStore.StorageKeyOf` 对无 `FilePath` 的浏览器图片使用临时 item id（文件夹图片为相对路径稳定 id），`_sessionItems` 让收藏/最近查看在当前页面会话内可用；`WindowControls` 在 Browser 返回空 `Fragment`；
   - 单文件选择经 `BrowserStorageFile.OpenReadAsync`（AwAUI 内部 `<input type=file>` + Emscripten 堆拷贝，单文件上限 256 MB）转为内存流；文件夹文件经 `BrowserFolderPicker.OpenReadAsync`；两者最终都通过 `MediaItem.OpenReadAsync` 交给共享 `ImageCodecService`；`ThumbnailService` 与解码预算自动按移动端档位工作。
 - **验证（Edge headless + Playwright，发布产物托管在 `/Picasa.AwA/` 项目子路径）**：
   - 本地启动约 2.4 s；空状态/侧栏底部/顶栏正确显示“打开文件夹”与“选择图片文件”；
@@ -1032,9 +1032,22 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 ## 27. v0.22 多语言支持与 AwAUI 最新依赖
 
 - **依赖**：`Directory.Build.props` 更新 `AwAuiVersion=0.3.32`、`ArcVersion=0.3.11`、`SimdCodecsVersion=2.1.0`；`Picasa.AwA.App.csproj` 增加 `AwAUI.Localization` 与 `AwAUI.Localization.Json`，并将 `Locales\*.json` 以 `WithCulture=false`、行为 `Picasa.AwA.App.Locales.<culture>.json` 嵌入资源。
-- **本地化核心**：`AppLocalization` 定义 `zh-CN`/`en`、`NormalizeLanguage`、`CreateManager`；`CreateManager` 创建官方 `LocalizationManager(culture, en)` 并 `AddSource(JsonLocalizationSource.FromEmbeddedResources(...))`，`MissingKeyBehavior=ReturnKey`。`AppStore` 持有懒加载 `LocalizationManager Localization` 与 `State<string> Language`，`LoadLists/SaveLists` 读写 `LANGUAGE\t...`；`SetLanguage` 同步 `Localization.SetCulture`、更新来源标题/清空瞬时状态并保存。`AppStore` 构造时后台预热 `CultureInfo` 的 `zh-CN`/`en` 日期数据，重叠窗口创建。
+- **本地化核心**：`AppLocalization` 定义 `zh-CN`/`en`、`NormalizeLanguage`、`CreateManager`；`CreateManager` 创建官方 `LocalizationManager(culture, en)` 并 `AddSource(JsonLocalizationSource.FromEmbeddedResources(...))`，`MissingKeyBehavior=ReturnKey`。`AppStore` 持有懒加载 `LocalizationManager Localization` 与 `State<string> Language`，`LoadSettings/SaveSettings` 读写 `[General] language=...`（v0.23 起为 `settings.ini`）；`SetLanguage` 同步 `Localization.SetCulture`、更新来源标题/清空瞬时状态并保存。`AppStore` 构造时后台预热 `CultureInfo` 的 `zh-CN`/`en` 日期数据，重叠窗口创建。
 - **响应式 UI**：`PicasaShell.Build` 与 `SettingsWindowRoot.Build` 用官方 `LocalizationProvider { Manager = store.Localization }` 包裹子树；所有界面/菜单/设置/信息面板组件通过 `this.T(...)` / `this.Plural(...)` 获取文本，依赖管理器文化变更自动重建；`AppStore` Toast/错误通过 `Tr(...)`，`ImageCodecService` 接受 `Func<string, object?[], string>` 翻译委托（默认英文回退），`RecycleBin`/`ExternalAppBridge`/`FileAssociationBridge` 接受可选 `LocalizationManager`。
 - **设置界面**：新增“通用”（`settings-nav-general`）分区与语言 `SegmentedControl`（`settings-language`：`中文`/`English`）；独立设置窗口标题通过 `UseEffect` 跟随语言更新；`AppStyles` 复用 `.browse-preview-card` 纵向布局并添加 `.settings-language`。
 - **格式化与资源**：`DisplayFormatting.DateGroupTitle(local, language)`/`FileSize(bytes, language)` 支持中英；英文日期分组使用内建星期/月份表；复数消息使用官方 `Plural` 的 `one/other` 分支（`library.photoCountSize`、`library.grid.photoCount`、`library.openedCount` 等）。`Locales/zh-CN.json` 与 `Locales/en.json` 各 353 个键且键集合一致，覆盖图库、查看器、信息面板、菜单、设置、Toast、错误与回收站/外部程序/注册表提示。
 - **平台**：为使用 `CultureInfo` 本地化，桌面/Android/浏览器 `<InvariantGlobalization>false</InvariantGlobalization>`（浏览器加载 ICU 数据以支持切换）；`wwwroot/index.html` 按 `navigator.language` 切换加载/错误文案。
 - **测试**：新增本地化目录/复数/回退、语言持久化与 `AppStore` 字符串、Headless UI 响应式切换与设置语言控件测试，更新 `Date_group_title_uses_chinese_weekday_without_culture_data` 英文断言；60 个 xUnit 测试通过。
+
+---
+
+## 28. v0.23 配置文件改为 INI（NativeAOT 兼容）
+
+- **文件与格式**：`_settingsPath = Path.Combine(appData, "settings.ini")`，替换原 `lists.txt`。`SaveSettings` 输出 UTF-8 无 BOM 的分节 INI：
+  - `[General]`：`theme=light|dark`、`language=zh-CN|en`、`includeSubfolders=true|false`、`previewMaxMegapixels=<0..64>`
+  - `[Favorites]` / `[Recent]`：`1=<path>`、`2=<path>` …（保持顺序，路径原样作为值，首个 `=` 之后全部保留）
+  - `[ExternalApps]`：`1=<base64 name>|<base64 exe>|<base64 args>`（`|` 不在 Base64 字母表内，任意参数安全）
+  - 写入仍使用 `.tmp` 临时文件后 `File.Move(..., overwrite: true)` 原子替换。
+- **INI 解析器**：新增 `IniConfig`（纯手写、零反射、NativeAOT 安全）：逐行跳过空行与 `;`/`#` 注释，解析 `[Section]` 与首个 `=` 的 `key=value`，按出现顺序保存条目并提供大小写不敏感的 `Get(section,key)` / `GetValues(section)`。`AppStore.LoadSettings` 对布尔值兼容 `true/false/1/0/yes/no/on/off`，对 `language` 走 `AppLocalization.NormalizeLanguage`，对 `previewMaxMegapixels` 使用 `InvariantCulture` 并 clamp `0` 或 `1..64`。
+- **兼容迁移**：`LoadSettings` 优先读取 `settings.ini`；若不存在则尝试旧 `lists.txt`。`LooksLikeLegacyLists` 通过 `THEME\t`/`LANGUAGE\t`/`SUBFOLDERS\t`/`PREVIEW_MAX_MP\t`/`FAV\t`/`REC\t`/`EXTAPP\t` 前缀识别旧格式（也覆盖手动改名为 `settings.ini` 的旧文件），先按旧解析器加载到状态，随后立即 `SaveSettings()` 写成 INI；成功写入后删除旧 `lists.txt`。
+- **验证**：新增 `Settings_file_uses_ini_format_and_roundtrips`（INI 各分节写读、主题/语言/子文件夹/预览上限/收藏/外部程序往返）与 `Legacy_lists_txt_is_migrated_to_settings_ini`（旧行格式迁移、旧文件移除、新实例从 INI 读取）；全量 62 个 xUnit 测试通过；桌面 NativeAOT `0.23.0` 发布与中英文冒烟测试通过。

@@ -948,6 +948,131 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Settings_file_uses_ini_format_and_roundtrips()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "ini-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        var previousForceTheme = PicasaApplication.ForceLightTheme;
+        Reactive.CurrentThreadDispatcher = null;
+        PicasaApplication.ForceLightTheme = null;
+        var store1 = new AppStore();
+        var store2 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(Path.Combine(root, "appdata"));
+            string exe = Path.Combine(root, "fake-editor.exe");
+            string fav = Path.Combine(root, "favorite photo.png");
+            File.WriteAllText(exe, "");
+            File.WriteAllText(fav, "");
+            store1.ConfigureStorage(paths);
+            store1.ToggleTheme();
+            store1.SetLanguage("en");
+            store1.SetIncludeSubfolders(true);
+            store1.SetPreviewMaxMegapixels(12);
+            store1.ToggleFavorite(MediaItem.FromPath(fav));
+            Assert.True(store1.AddExternalApp("Fake Editor", exe, "--open {file}"));
+
+            string settingsFile = Path.Combine(paths.AppData, "settings.ini");
+            Assert.True(File.Exists(settingsFile), "settings.ini was not created");
+            Assert.False(File.Exists(Path.Combine(paths.AppData, "lists.txt")), "lists.txt should not be created");
+            string text = File.ReadAllText(settingsFile);
+            Assert.Contains("[General]", text);
+            Assert.Contains("theme=light", text);
+            Assert.Contains("language=en", text);
+            Assert.Contains("includeSubfolders=true", text);
+            Assert.Contains("previewMaxMegapixels=12", text);
+            Assert.Contains("[Favorites]", text);
+            Assert.Contains(fav, text);
+            Assert.Contains("[Recent]", text);
+            Assert.Contains("[ExternalApps]", text);
+
+            store2.ConfigureStorage(paths);
+            Assert.True(store2.IsLightTheme.Peek());
+            Assert.Equal("en", store2.Language.Peek());
+            Assert.True(store2.IncludeSubfolders.Peek());
+            Assert.Equal(12, store2.PreviewMaxMegapixels.Peek());
+            Assert.Contains(store2.Favorites.Peek(), p => string.Equals(p, fav, StringComparison.OrdinalIgnoreCase));
+            Assert.Single(store2.ExternalApps.Peek());
+            Assert.Equal("Fake Editor", store2.ExternalApps.Peek()[0].Name);
+            Assert.Equal(exe, store2.ExternalApps.Peek()[0].ExecutablePath);
+            Assert.Equal("--open {file}", store2.ExternalApps.Peek()[0].Arguments);
+        }
+        finally
+        {
+            store1.Shutdown();
+            store2.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            PicasaApplication.ForceLightTheme = previousForceTheme;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Legacy_lists_txt_is_migrated_to_settings_ini()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "ini-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        var previousForceTheme = PicasaApplication.ForceLightTheme;
+        Reactive.CurrentThreadDispatcher = null;
+        PicasaApplication.ForceLightTheme = null;
+        var store1 = new AppStore();
+        var store2 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(Path.Combine(root, "appdata"));
+            string legacy = Path.Combine(paths.AppData, "lists.txt");
+            string exe = Path.Combine(root, "legacy.exe");
+            File.WriteAllText(exe, "");
+            string fav = Path.Combine(root, "fav.jpg");
+            string rec = Path.Combine(root, "rec.jpg");
+            string b64(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
+            File.WriteAllLines(legacy,
+            [
+                "THEME\tlight",
+                "LANGUAGE\ten",
+                "SUBFOLDERS\t1",
+                "PREVIEW_MAX_MP\t8",
+                "FAV\t" + fav,
+                "REC\t" + rec,
+                "EXTAPP\t" + b64("Legacy Editor") + "\t" + b64(exe) + "\t" + b64("--open {file}"),
+            ]);
+            store1.ConfigureStorage(paths);
+            Assert.True(store1.IsLightTheme.Peek());
+            Assert.Equal("en", store1.Language.Peek());
+            Assert.True(store1.IncludeSubfolders.Peek());
+            Assert.Equal(8, store1.PreviewMaxMegapixels.Peek());
+            Assert.Contains(fav, store1.Favorites.Peek());
+            Assert.Contains(rec, store1.Recents.Peek());
+            Assert.Single(store1.ExternalApps.Peek());
+            Assert.Equal("Legacy Editor", store1.ExternalApps.Peek()[0].Name);
+            Assert.Equal(exe, store1.ExternalApps.Peek()[0].ExecutablePath);
+
+            string ini = Path.Combine(paths.AppData, "settings.ini");
+            Assert.True(File.Exists(ini), "migration did not create settings.ini");
+            Assert.False(File.Exists(legacy), "legacy lists.txt should be removed after migration");
+            string text = File.ReadAllText(ini);
+            Assert.Contains("language=en", text);
+            Assert.Contains("previewMaxMegapixels=8", text);
+            Assert.Contains(fav, text);
+
+            store2.ConfigureStorage(paths);
+            Assert.Equal("en", store2.Language.Peek());
+            Assert.Equal(8, store2.PreviewMaxMegapixels.Peek());
+            Assert.Contains(fav, store2.Favorites.Peek());
+        }
+        finally
+        {
+            store1.Shutdown();
+            store2.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            PicasaApplication.ForceLightTheme = previousForceTheme;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void Language_switching_persists_and_updates_store_strings()
     {
         string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "language-" + Guid.NewGuid().ToString("N"));

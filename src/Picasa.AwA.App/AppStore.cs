@@ -27,7 +27,8 @@ public sealed class AppStore
     private LocalizationManager? _localization;
     private readonly ConcurrentQueue<Action> _posted = new();
     private readonly Dictionary<string, MediaItem> _sessionItems = new(StringComparer.Ordinal);
-    private string? _listsPath;
+    private string? _settingsPath;
+    private string? _legacySettingsPath;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _folderFillCts;
     private int _folderFillGen;
@@ -162,10 +163,11 @@ public sealed class AppStore
             {
                 var appData = paths.AppData;
                 Directory.CreateDirectory(appData);
-                _listsPath = Path.Combine(appData, "lists.txt");
-                LoadLists();
+                _settingsPath = Path.Combine(appData, "settings.ini");
+                _legacySettingsPath = Path.Combine(appData, "lists.txt");
+                LoadSettings();
             }
-            catch { _listsPath = null; }
+            catch { _settingsPath = null; }
         }
         if (PicasaApplication.ForceLightTheme is { } forced)
         {
@@ -193,7 +195,7 @@ public sealed class AppStore
     {
         bool light = !IsLightTheme.Peek();
         ApplyTheme(light);
-        SaveLists();
+        SaveSettings();
     }
 
     public void SetLanguage(string? language)
@@ -215,7 +217,7 @@ public sealed class AppStore
         else if (FolderTitle.Peek() is "图库" or "Library") FolderTitle.Value = Localization.T("library.title");
         if (!string.IsNullOrEmpty(StatusText.Peek())) StatusText.Value = "";
         if (!string.IsNullOrEmpty(ToastText.Peek())) ToastText.Value = "";
-        SaveLists();
+        SaveSettings();
     }
 
     private Action? _postWake;
@@ -253,75 +255,190 @@ public sealed class AppStore
         }
     }
 
-    private void LoadLists()
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+    private static readonly string[] LegacyPrefixes =
+    [
+        "FAV\t", "REC\t", "EXTAPP\t", "THEME\t", "LANGUAGE\t", "SUBFOLDERS\t", "PREVIEW_MAX_MP\t",
+    ];
+
+    private static bool LooksLikeLegacyLists(IReadOnlyList<string> lines)
     {
-        if (_listsPath is null || !File.Exists(_listsPath)) return;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i].TrimStart('\uFEFF');
+            for (int p = 0; p < LegacyPrefixes.Length; p++)
+                if (line.StartsWith(LegacyPrefixes[p], StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private void LoadSettings()
+    {
+        if (_settingsPath is null) return;
+        string? source = null;
+        bool fromLegacyFile = false;
+        if (File.Exists(_settingsPath)) source = _settingsPath;
+        else if (_legacySettingsPath is not null && File.Exists(_legacySettingsPath))
+        {
+            source = _legacySettingsPath;
+            fromLegacyFile = true;
+        }
+        if (source is null) return;
+
+        var lines = File.ReadAllLines(source);
+        bool legacyFormat = fromLegacyFile || LooksLikeLegacyLists(lines);
         var fav = new List<string>();
         var rec = new List<string>();
         var apps = new List<ExternalApp>();
         bool? light = null;
-        foreach (var raw in File.ReadAllLines(_listsPath))
+
+        if (legacyFormat)
         {
-            if (raw.StartsWith("FAV\t", StringComparison.Ordinal)) fav.Add(raw[4..]);
-            else if (raw.StartsWith("REC\t", StringComparison.Ordinal)) rec.Add(raw[4..]);
-            else if (raw.StartsWith("EXTAPP\t", StringComparison.Ordinal))
-            {
-                string[] parts = raw.Split('\t');
-                if (parts.Length >= 4)
-                {
-                    string? name = DecodeListField(parts[1]);
-                    string? exe = DecodeListField(parts[2]);
-                    string? args = DecodeListField(parts[3]);
-                    if (exe is not null && args is not null && !string.IsNullOrWhiteSpace(exe))
-                    {
-                        if (string.IsNullOrWhiteSpace(name))
-                        {
-                            try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = Localization.T("external.defaultName"); }
-                        }
-                        apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? Localization.T("external.defaultName") : name!, exe, args));
-                    }
-                }
-            }
-            else if (raw == "THEME\tlight") light = true;
-            else if (raw == "THEME\tdark") light = false;
-            else if (raw.StartsWith("LANGUAGE\t", StringComparison.Ordinal))
-                Language.Value = AppLocalization.NormalizeLanguage(raw["LANGUAGE\t".Length..]);
-            else if (raw == "SUBFOLDERS\t1" || raw == "SUBFOLDERS\ttrue") IncludeSubfolders.Value = true;
-            else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
-            else if (raw.StartsWith("PREVIEW_MAX_MP\t", StringComparison.Ordinal))
-            {
-                if (int.TryParse(raw["PREVIEW_MAX_MP\t".Length..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int previewMp))
-                    PreviewMaxMegapixels.Value = previewMp <= 0 ? 0 : Math.Clamp(previewMp, 1, 64);
-            }
+            foreach (var raw in lines) ParseLegacyLine(raw, fav, rec, apps, ref light);
         }
+        else
+        {
+            var ini = IniConfig.Parse(lines);
+            if (ini.Get("General", "theme") is { } theme)
+            {
+                if (theme.Equals("light", StringComparison.OrdinalIgnoreCase)) light = true;
+                else if (theme.Equals("dark", StringComparison.OrdinalIgnoreCase)) light = false;
+            }
+            if (ini.Get("General", "language") is { } language)
+                Language.Value = AppLocalization.NormalizeLanguage(language);
+            if (ini.Get("General", "includeSubfolders") is { } subfolders && TryParseIniBool(subfolders, out bool include))
+                IncludeSubfolders.Value = include;
+            if (ini.Get("General", "previewMaxMegapixels") is { } cap &&
+                int.TryParse(cap, NumberStyles.Integer, CultureInfo.InvariantCulture, out int previewMp))
+                PreviewMaxMegapixels.Value = previewMp <= 0 ? 0 : Math.Clamp(previewMp, 1, 64);
+            foreach (var value in ini.GetValues("Favorites"))
+                if (!string.IsNullOrWhiteSpace(value)) fav.Add(value);
+            foreach (var value in ini.GetValues("Recent"))
+                if (!string.IsNullOrWhiteSpace(value)) rec.Add(value);
+            foreach (var value in ini.GetValues("ExternalApps"))
+                ParseIniExternalApp(value, apps);
+        }
+
         Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
         ExternalApps.Value = apps.ToArray();
         if (light is { } saved) IsLightTheme.Value = saved;
         var localization = System.Threading.Volatile.Read(ref _localization);
         if (localization is not null) localization.SetCulture(CultureInfo.GetCultureInfo(Language.Peek()));
+
+        // Migrate the old lists.txt format (or a legacy-format settings.ini) to INI immediately.
+        if (legacyFormat) SaveSettings();
     }
 
-    private void SaveLists()
+    private void ParseLegacyLine(string raw, List<string> fav, List<string> rec, List<ExternalApp> apps, ref bool? light)
     {
-        if (_listsPath is null) return;
+        if (raw.StartsWith("FAV\t", StringComparison.Ordinal)) fav.Add(raw[4..]);
+        else if (raw.StartsWith("REC\t", StringComparison.Ordinal)) rec.Add(raw[4..]);
+        else if (raw.StartsWith("EXTAPP\t", StringComparison.Ordinal))
+        {
+            string[] parts = raw.Split('\t');
+            if (parts.Length >= 4)
+            {
+                string? name = DecodeListField(parts[1]);
+                string? exe = DecodeListField(parts[2]);
+                string? args = DecodeListField(parts[3]);
+                if (exe is not null && args is not null && !string.IsNullOrWhiteSpace(exe))
+                {
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = Localization.T("external.defaultName"); }
+                    }
+                    apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? Localization.T("external.defaultName") : name!, exe, args));
+                }
+            }
+        }
+        else if (raw == "THEME\tlight") light = true;
+        else if (raw == "THEME\tdark") light = false;
+        else if (raw.StartsWith("LANGUAGE\t", StringComparison.Ordinal))
+            Language.Value = AppLocalization.NormalizeLanguage(raw["LANGUAGE\t".Length..]);
+        else if (raw == "SUBFOLDERS\t1" || raw == "SUBFOLDERS\ttrue") IncludeSubfolders.Value = true;
+        else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
+        else if (raw.StartsWith("PREVIEW_MAX_MP\t", StringComparison.Ordinal))
+        {
+            if (int.TryParse(raw["PREVIEW_MAX_MP\t".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int previewMp))
+                PreviewMaxMegapixels.Value = previewMp <= 0 ? 0 : Math.Clamp(previewMp, 1, 64);
+        }
+    }
+
+    private void ParseIniExternalApp(string value, List<ExternalApp> apps)
+    {
+        string[] parts = value.Split('|');
+        if (parts.Length < 3) return;
+        string? name = DecodeListField(parts[0]);
+        string? exe = DecodeListField(parts[1]);
+        string? args = DecodeListField(parts[2]);
+        if (exe is null || args is null || string.IsNullOrWhiteSpace(exe)) return;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            try { name = Path.GetFileNameWithoutExtension(exe); } catch { name = Localization.T("external.defaultName"); }
+        }
+        apps.Add(new ExternalApp(string.IsNullOrWhiteSpace(name) ? Localization.T("external.defaultName") : name!, exe, args));
+    }
+
+    private static bool TryParseIniBool(string value, out bool result)
+    {
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "1":
+            case "true":
+            case "yes":
+            case "on":
+                result = true;
+                return true;
+            case "0":
+            case "false":
+            case "no":
+            case "off":
+                result = false;
+                return true;
+            default:
+                result = false;
+                return false;
+        }
+    }
+
+    private void SaveSettings()
+    {
+        if (_settingsPath is null) return;
         try
         {
             var lines = new List<string>
             {
-                IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark",
-                "LANGUAGE\t" + Language.Peek(),
-                IncludeSubfolders.Peek() ? "SUBFOLDERS\t1" : "SUBFOLDERS\t0",
-                "PREVIEW_MAX_MP\t" + PreviewMaxMegapixels.Peek().ToString(CultureInfo.InvariantCulture),
+                "[General]",
+                "theme=" + (IsLightTheme.Peek() ? "light" : "dark"),
+                "language=" + Language.Peek(),
+                "includeSubfolders=" + (IncludeSubfolders.Peek() ? "true" : "false"),
+                "previewMaxMegapixels=" + PreviewMaxMegapixels.Peek().ToString(CultureInfo.InvariantCulture),
+                "",
+                "[Favorites]",
             };
-            foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
-            foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
+            int index = 1;
+            foreach (var p in Favorites.Peek())
+                lines.Add((index++).ToString(CultureInfo.InvariantCulture) + "=" + p);
+            lines.Add("");
+            lines.Add("[Recent]");
+            index = 1;
+            foreach (var p in Recents.Peek())
+                lines.Add((index++).ToString(CultureInfo.InvariantCulture) + "=" + p);
+            lines.Add("");
+            lines.Add("[ExternalApps]");
+            index = 1;
             foreach (var app in ExternalApps.Peek())
-                lines.Add("EXTAPP\t" + EncodeListField(app.Name) + "\t" + EncodeListField(app.ExecutablePath) + "\t" + EncodeListField(app.Arguments));
-            var tmp = _listsPath + ".tmp";
-            File.WriteAllLines(tmp, lines);
-            if (File.Exists(_listsPath)) File.Delete(_listsPath);
-            File.Move(tmp, _listsPath);
+                lines.Add((index++).ToString(CultureInfo.InvariantCulture) + "=" + EncodeListField(app.Name) + "|" + EncodeListField(app.ExecutablePath) + "|" + EncodeListField(app.Arguments));
+            var tmp = _settingsPath + ".tmp";
+            File.WriteAllLines(tmp, lines, Utf8NoBom);
+            File.Move(tmp, _settingsPath, overwrite: true);
+            if (_legacySettingsPath is not null)
+            {
+                try { if (File.Exists(_legacySettingsPath)) File.Delete(_legacySettingsPath); } catch { }
+                _legacySettingsPath = null;
+            }
         }
         catch { /* persistence is best-effort */ }
     }
@@ -390,7 +507,7 @@ public sealed class AppStore
             Toast(Tr("toast.favorited"));
         }
         Favorites.Value = list.ToArray();
-        SaveLists();
+        SaveSettings();
     }
 
     private void TrackRecent(MediaItem item)
@@ -403,7 +520,7 @@ public sealed class AppStore
         list.Insert(0, key);
         if (list.Count > 120) list.RemoveRange(120, list.Count - 120);
         Recents.Value = list.ToArray();
-        SaveLists();
+        SaveSettings();
     }
 
     public static IReadOnlyList<QuickFolder> GetQuickFolders()
@@ -1074,7 +1191,7 @@ public sealed class AppStore
     {
         if (IncludeSubfolders.Peek() == value) return;
         IncludeSubfolders.Value = value;
-        SaveLists();
+        SaveSettings();
         if (OperatingSystem.IsBrowser()) return;
         string? folder = FolderPath.Peek();
         if (string.IsNullOrWhiteSpace(folder) || Source.Peek() != LibrarySource.Folder || !Directory.Exists(folder)) return;
@@ -1102,7 +1219,7 @@ public sealed class AppStore
         int normalized = megapixels <= 0 ? 0 : Math.Clamp(megapixels, 1, 64);
         if (PreviewMaxMegapixels.Peek() == normalized) return;
         PreviewMaxMegapixels.Value = normalized;
-        SaveLists();
+        SaveSettings();
         if (Screen.Peek() == AppScreen.Viewer && !IsSlideshowActive.Peek() &&
             Phase.Peek() is DocumentPhase.Ready or DocumentPhase.Error && ActiveItem() is not null)
             LoadActive();
@@ -1258,7 +1375,7 @@ public sealed class AppStore
         string args = (arguments ?? "").Trim();
         var list = new List<ExternalApp>(ExternalApps.Peek()) { new(appName, exe, args) };
         ExternalApps.Value = list.ToArray();
-        SaveLists();
+        SaveSettings();
         Toast(Tr("toast.externalAdded", Short(appName, 30)));
         return true;
     }
@@ -1288,7 +1405,7 @@ public sealed class AppStore
         if (appName.Length == 0) appName = Tr("external.defaultName");
         list[index] = new ExternalApp(appName, exe, (arguments ?? "").Trim());
         ExternalApps.Value = list.ToArray();
-        SaveLists();
+        SaveSettings();
         Toast(Tr("toast.externalUpdated", Short(appName, 30)));
         return true;
     }
@@ -1300,7 +1417,7 @@ public sealed class AppStore
         var removed = list[index];
         list.RemoveAt(index);
         ExternalApps.Value = list.ToArray();
-        SaveLists();
+        SaveSettings();
         Toast(Tr("toast.externalRemoved", Short(removed.Name, 30)));
     }
 
@@ -2152,7 +2269,7 @@ public sealed class AppStore
         int removedRec = rec.RemoveAll(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
         if (removedFav > 0) Favorites.Value = fav.ToArray();
         if (removedRec > 0) Recents.Value = rec.ToArray();
-        if (removedFav > 0 || removedRec > 0) SaveLists();
+        if (removedFav > 0 || removedRec > 0) SaveSettings();
     }
 
     public void DeleteItem(MediaItem item)

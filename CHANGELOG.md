@@ -2,6 +2,13 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.23 配置文件改为 INI（NativeAOT 兼容）
+
+- **INI 配置**：应用数据目录配置文件由 `lists.txt` 改为 `settings.ini`，采用标准 INI 分节：`[General]`（`theme` / `language` / `includeSubfolders` / `previewMaxMegapixels`）、`[Favorites]`、`[Recent]`、`[ExternalApps]`；外部程序字段继续使用 Base64 编码以兼容任意路径/参数。
+- **自动迁移**：启动时若 `settings.ini` 不存在而旧 `lists.txt` 存在，自动读取旧 `THEME` / `LANGUAGE` / `SUBFOLDERS` / `PREVIEW_MAX_MP` / `FAV` / `REC` / `EXTAPP` 数据并写入 `settings.ini`，成功后移除旧文件；旧格式内容即使被手动改名为 `settings.ini` 也可识别并转换为 INI。
+- **NativeAOT**：新增 `IniConfig`（纯手写 section/key=value 解析，支持 `;`/`#` 注释与首尾空白，无 `System.Text.Json` 反射或序列化器），并保留 UTF-8 无 BOM 写入与临时文件原子替换，适配 NativeAOT 裁剪。
+- **验证**：新增 `Settings_file_uses_ini_format_and_roundtrips`、`Legacy_lists_txt_is_migrated_to_settings_ini`，完整 62 个 xUnit 测试通过；桌面 NativeAOT `0.23.0` 冒烟与实际迁移验证通过。
+
 ## v0.22 多语言支持（中文 / English）与 AwAUI 最新依赖
 
 - **官方本地化管线**：新增 `AwAUI.Localization` 与 `AwAUI.Localization.Json` 依赖，`AppLocalization` 用 `LocalizationManager` + 内嵌 `Locales/zh-CN.json`、`Locales/en.json` 的 `JsonLocalizationSource` 构建目录；主窗口与独立设置窗口通过官方 `LocalizationProvider` 提供管理器，组件使用 `this.T(...)` / `this.Plural(...)`，`AppStore` 的后台错误、Toast 与 `ImageCodecService` 错误/备注通过本地化管理器生成。
