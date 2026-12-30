@@ -391,7 +391,7 @@ public sealed partial class ImageCodecService
         }, ct).ConfigureAwait(false);
     }
 
-    private static int ChooseScale(ImageInfo info, long maxPixels, int targetEdge)
+    private static int ChooseScale(ImageInfo info, long maxPixels, int targetEdge, double budgetOvershoot = 1.0)
     {
         var swap = info.SwapsDimensions;
         int ow = swap ? info.Height : info.Width;
@@ -400,10 +400,11 @@ public sealed partial class ImageCodecService
         int sd = 1;
         if (maxPixels > 0)
         {
+            double limit = maxPixels * Math.Max(1.0, budgetOvershoot);
             while (sd < 64)
             {
                 double w = (double)ow / sd, h = (double)oh / sd;
-                if (w * h <= maxPixels && Math.Max(w, h) <= 16384) break;
+                if (w * h <= limit && Math.Max(w, h) <= 16384) break;
                 sd *= 2;
             }
         }

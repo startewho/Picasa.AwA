@@ -84,7 +84,7 @@
 | JPEG 2000 / JBIG2 | `.jp2` `.j2k` `.jpc` `.jpf` `.jb2` `.jbig2` | Part 1 / 多页 JBIG2 |
 | HEIC / HEIF | `.heic` `.heif` `.hif` | 默认启用 `Sdcb.SimdCodecs.Heif`；仅 HEVC 静态图；可用 `-p:EnableHeif=false` 关闭 |
 
-> 暂未启用 AVIF（NuGet 2.1.0 门面未包含）；尚未做完整 ICC 色彩管理，按解码后的 RGB 数值显示并在信息面板提示；超大图受两级内存预算限制（桌面 24 MP / 移动 8 MP 完整解码）。
+> 暂未启用 AVIF（NuGet 2.1.0 门面未包含）；尚未做完整 ICC 色彩管理，按解码后的 RGB 数值显示并在信息面板提示；超大图受两级内存预算限制（桌面 24 MP / 移动 16 MP 完整解码）。
 
 ## 运行
 

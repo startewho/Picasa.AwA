@@ -109,18 +109,25 @@ public sealed partial class ImageCodecService
         var swap = info.SwapsDimensions;
         int sourceW = swap ? info.Height : info.Width;
         int sourceH = swap ? info.Width : info.Height;
-        int sd = ChooseScale(info, maxPixels, targetEdge: 0);
+        // Allow up to 2x the pixel budget for the decoder's power-of-two scale step, then area-resample down
+        // to the exact budget. This avoids dropping from e.g. 3 MP to 0.75 MP when the viewport budget is 2.5 MP.
+        int sd = ChooseScale(info, maxPixels, targetEdge: 0, budgetOvershoot: 2.0);
         var options = new DecodeOptions { ApplyOrientation = true, ScaleDenominator = sd };
         var bmp = DecodeFrameToNewBitmap(frame, options, ct, out bool toneMapped);
         try
         {
-            if ((double)bmp.Width * bmp.Height > maxPixels * 1.05)
+            long currentPixels = (long)bmp.Width * bmp.Height;
+            if (currentPixels > maxPixels * 1.02)
             {
-                int edge = (int)Math.Sqrt(maxPixels);
-                var (tw, th) = PixelOps.FitWithin(bmp.Width, bmp.Height, edge);
-                var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
-                bmp.Dispose();
-                bmp = shrunk;
+                double factor = Math.Sqrt((double)maxPixels / currentPixels);
+                int tw = Math.Max(1, (int)Math.Floor(bmp.Width * factor));
+                int th = Math.Max(1, (int)Math.Floor(bmp.Height * factor));
+                if (tw < bmp.Width || th < bmp.Height)
+                {
+                    var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
+                    bmp.Dispose();
+                    bmp = shrunk;
+                }
             }
             bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
             var levels = buildDisplayLevels ? BitmapPyramid.BuildLevels(bmp) : Array.Empty<Bitmap>();

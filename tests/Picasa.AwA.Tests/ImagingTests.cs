@@ -127,6 +127,55 @@ public sealed class ImagingTests
     }
 
     [Fact]
+    public async Task Direct_bitmap_decode_uses_exact_area_resample_instead_of_coarse_power_of_two_drop()
+    {
+        var codec = new ImageCodecService();
+        var dir = TestFiles.CreateLargeImageDirectory(3000, 2000);
+        var item = MediaItem.FromPath(Path.Combine(dir, "large-photo.jpg"));
+        var mid = await codec.DecodeFrameToBitmapAsync(item, 0, 1_100_000);
+        try
+        {
+            Assert.True(mid.WasDownscaled);
+            Assert.True(mid.Width >= 1200, $"expected near-budget resample, got {mid.Width}×{mid.Height}");
+            Assert.True((long)mid.Width * mid.Height <= 1_100_000);
+            Assert.Equal(mid.Width, mid.Bitmap.Width);
+            Assert.Equal(mid.Height, mid.Bitmap.Height);
+        }
+        finally { mid.DisposeAll(); }
+    }
+
+    [Fact]
+    public async Task Display_pyramid_is_dense_and_stage_never_selects_an_upscaled_half_level()
+    {
+        var codec = new ImageCodecService();
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg"));
+        var result = await codec.DecodeFirstFrameWithInfoAsync(item, 8_000_000, readMetadata: false, buildDisplayLevels: false);
+        var levels = ImageCodecService.BuildDisplayLevels(result.Decode.Bitmap);
+        try
+        {
+            Assert.NotEmpty(levels);
+            int previous = result.Decode.Bitmap.Width;
+            foreach (var level in levels)
+            {
+                Assert.True(previous / (double)level.Width <= 1.43, $"pyramid gap too steep: {previous} -> {level.Width}");
+                previous = level.Width;
+            }
+            int first = levels[0].Width;
+            var picked = StageController.SelectDisplayBitmap(result.Decode.Bitmap, levels, 400, 1.0);
+            Assert.Same(first >= 400 ? levels[0] : result.Decode.Bitmap, picked);
+            var pickedSmall = StageController.SelectDisplayBitmap(result.Decode.Bitmap, levels, 300, 1.0);
+            Assert.True(pickedSmall.Width >= 300);
+            Assert.True(pickedSmall.Width <= 430, $"unexpected upscaled level: {pickedSmall.Width}");
+            Assert.Same(result.Decode.Bitmap, StageController.SelectDisplayBitmap(result.Decode.Bitmap, levels, 1000, 1.0));
+        }
+        finally
+        {
+            foreach (var level in levels) level.Dispose();
+            result.Decode.DisposeAll();
+        }
+    }
+
+    [Fact]
     public async Task Thumbnail_decodes_pause_while_foreground_image_is_loading()
     {
         var codec = new ImageCodecService();

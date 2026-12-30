@@ -2,6 +2,12 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.19 手机照片清晰度优化（解码与显示重采样）
+
+- **解码不再跨档降采样**：`DecodeFrameToBitmapAsync` / 首帧解码允许 `ChooseScale` 选择至多 2× 像素预算的 2 的幂缩放档位，再用 `PixelOps.ResizeBitmap` 高质量区域平均重采样到精确预算；例如 3000×2000 图片 1.1 MP 预算原先会直接落到 750×500，现在先解码 1500×1000 再缩到约 1284×856。
+- **移动端预算提升**：`AppLimits.PreviewPixels` 移动/浏览器 3 MP → 6 MP，`DisplayPixels` 8 MP → 16 MP，覆盖主流 12–12.5 MP 手机照片在放大到 100% 时加载完整细节。
+- **显示金字塔密级化**：`BitmapPyramid.BuildLevels` 由 1/2 阶梯改为约 1.4× 阶梯（区域平均缩小），`StageController.SelectDisplayBitmap` 改为选择“不低于设备目标宽度的最小可用位图”，不再选出半尺寸层级再放大显示，并保持在 AwAUI `sqrt(2)` mip 阈值内。
+
 ## v0.18 打开速度优化（P0–P2）
 
 - **P0 单文件先打开、后台补齐同目录**：`OpenSingleFileAsync` 立即以目标图片建立临时列表并进入查看器，目标图片不再等待整目录 `InspectAllAsync`；目录枚举与其他图片头信息检查转到后台任务，完成后按排序结果合并 `Entries`，并通过图片 ID/路径保持当前活动图片（目标图或用户当前项）选中，不重新解码当前图片。新增 `CancelFolderFill` 在切换内容/关闭时取消旧的后台补齐任务。

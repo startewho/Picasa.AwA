@@ -993,3 +993,15 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **可见范围懒检查**：`ResetLazyInspection` / `CancelLazyInspection` 管理 `_inspectQueue`、`_inspectRequested`、`_inspectEpoch` 与 `_inspectCts`；`RequestInspect` 仅由可见 `GridCell`（`StartLoad`）与非活动 `Filmstrip.LoadVisible` 条目调用。`InspectWorkerAsync` 最多 4 个工作协程，处理前等待 `Phase != Loading`，按 `IsSlowStoragePath` 选择自适应并发门（固定盘 `Clamp(ProcessorCount,2,4)`、移动端 2；网络/可移动/光驱/无路径流式来源使用 2 并发慢门）；检查完成的 `MediaEntry` 通过 `UpdateEntryInspection` 回填（懒检查仅在原条目未检查时覆盖）。`LoadActive` 解码完成/失败也把活动项 Header/错误写回 `Entries`。
 - **Filmstrip 结构感知**：记录 `_entryIds`，`Entries` 变化时仅比较 ID 顺序；仅 header/error 回填（ID 顺序不变）时只 `InvalidateStrip()`，不清空缩略图位图缓存；新增/删除/重排才 `ResetForEntries()`。
 - **验证**：新增 `FeatureTests.Lazy_inspection_populates_visible_entry_on_demand`（直接队列懒检查得到 PNG 320px Header）与 `Visible_grid_entries_are_lazily_inspected`（图库可见 GridCell 请求并回填 JPEG Header），全部测试通过。
+
+---
+
+## 24. v0.19 手机照片清晰度优化
+
+- **根因**：
+  1. `ChooseScale` 只按 2 的幂选择缩放分母并严格要求解码后像素 ≤ 预算，预算落在 0.75–3 MP 之间时（如 12 MP 手机照片在 2.5 MP 视口预算下）会从 sd=2 的 3 MP 直接跳到 sd=4 的 0.75 MP（1000×750），预览本身分辨率不足；
+  2. `StageController.SelectDisplayBitmap` 旧逻辑以 `displayWidth × dpr × 1.36` 为上限选“最大不超过阈值的预建层级”，而旧金字塔只有 1/2 层级，常常选出比实际设备宽度更小的半尺寸位图再被线性放大（例如 1400 设备像素选到 1000 宽层级），进一步变软；
+  3. 移动/浏览器 `DisplayPixels` 仅 8 MP，12 MP 手机照片放大时无法升级到完整清晰度。
+- **解码修复**：`BitmapDecoding.DecodeFrameToBitmapCore` 使用 `ChooseScale(..., budgetOvershoot: 2.0)` 允许解码至多 2× 预算，再按精确像素预算比例用 `PixelOps.ResizeBitmap` 做面积平均重采样（用 `Math.Floor` 保证不超过预算），避免 2 的幂档位断崖；`DecodeFrameAsync` / 缩略图 / 动画保持原参数。新增 `Direct_bitmap_decode_uses_exact_area_resample_instead_of_coarse_power_of_two_drop` 断言 1.1 MP 预算下宽度 ≥1200 且不超过预算。
+- **金字塔与选层修复**：`BitmapPyramid.BuildLevels` 改为 `LevelDivisor = 1.4` 的密级金字塔（`PixelOps.ResizeBitmap` 面积平均缩小，最大 24 层），保证相邻层级宽度比 <1.414；`StageController.SelectDisplayBitmap` 在 base + levels 中选择宽度 `>= displayLogicalWidth × dpr` 的最小位图，若目标超过 base 宽度则返回 base；这样始终由高分辨率层向下双线性缩小，不会把半尺寸层放大，同时目标/位图比 < `sqrt(2)`，AwAUI `ImagePlan` 保持 level 0 不做额外半尺寸 mip。新增 `Display_pyramid_is_dense_and_stage_never_selects_an_upscaled_half_level` 验证层级间距与选层。首帧后台构建密级金字塔的快照机制不变，预览最大预算仍受 `PreviewPixels`（桌面 8 MP / 移动 6 MP）约束。
+- **预算调整**：`AppLimits.PreviewPixels` 移动/浏览器 3 MP → 6 MP，`DisplayPixels` 8 MP → 16 MP，使 12–12.5 MP 手机照片在高分屏适配模式和 100% 放大时可升级到完整细节；桌面仍为 8 MP / 24 MP。`README.md` 预算说明同步更新。

@@ -1035,19 +1035,29 @@ public sealed class StageController
     }
 
     /// <summary>
-    /// Picks the largest prebuilt pyramid level that will not make AwAUI synthesize a mip level (level &gt; 0)
-    /// during rendering; drawing level 0 directly keeps zoom frames fast and hitch-free.
+    /// Picks the smallest available bitmap that is still at least as wide as the device target, so the stage
+    /// always downsamples (never upscales a half-size mip) and stays below AwAUI's sqrt(2) mip threshold.
     /// </summary>
-    private static Bitmap SelectDisplayBitmap(Bitmap baseBitmap, IReadOnlyList<Bitmap> levels, double displayLogicalWidth, double dpr)
+    internal static Bitmap SelectDisplayBitmap(Bitmap baseBitmap, IReadOnlyList<Bitmap> levels, double displayLogicalWidth, double dpr)
     {
-        if (levels.Count == 0 || displayLogicalWidth <= 0 || dpr <= 0) return baseBitmap;
-        double maxSourceWidth = displayLogicalWidth * dpr * 1.36; // safely below AwAUI's sqrt(2) mip threshold
-        if (baseBitmap.Width <= maxSourceWidth) return baseBitmap;
+        if (displayLogicalWidth <= 0 || dpr <= 0) return baseBitmap;
+        double targetWidth = displayLogicalWidth * dpr;
+        Bitmap? best = null;
+        double bestWidth = double.MaxValue;
+        if (baseBitmap.Width >= targetWidth)
+        {
+            best = baseBitmap;
+            bestWidth = baseBitmap.Width;
+        }
         foreach (var level in levels)
         {
-            if (level.Width <= maxSourceWidth) return level;
+            if (level.Width >= targetWidth && level.Width < bestWidth)
+            {
+                best = level;
+                bestWidth = level.Width;
+            }
         }
-        return levels[^1];
+        return best ?? baseBitmap;
     }
 
     /// <summary>Replaces display pyramid levels for a still-current owned bitmap (UI thread). Stale levels are disposed.</summary>
