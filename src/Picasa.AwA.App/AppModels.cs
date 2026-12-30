@@ -26,6 +26,22 @@ public enum DocumentPhase
     Error,
 }
 
+public enum QrExtractionPhase
+{
+    Scanning,
+    Found,
+    NotFound,
+    Error,
+}
+
+/// <summary>State of the modal QR extraction surface for one image.</summary>
+public sealed record QrExtractionState(
+    int Token,
+    QrExtractionPhase Phase,
+    string FileName,
+    IReadOnlyList<string> Values,
+    string Error);
+
 public sealed record MediaEntry(MediaItem Item, ImageHeader? Header, ExifInfo Exif, string? Error)
 {
     public bool IsOk => Header is not null && Error is null;

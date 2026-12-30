@@ -98,6 +98,8 @@
   "viewer.hideInfo": "Hide info",
   "viewer.showInfo": "Image info",
   "viewer.infoTooltip": "Image info (I)",
+  "viewer.extractQr": "Extract QR code",
+  "viewer.extractQrTooltip": "Extract QR code from image (Ctrl+Shift+Q)",
   "viewer.hideFilmstrip": "Hide filmstrip",
   "viewer.showFilmstrip": "Show filmstrip",
   "viewer.filmstripTooltip": "Bottom thumbnail filmstrip (F)",
@@ -139,6 +141,7 @@
   "context.viewThis": "View this",
   "context.slideshow": "Start slideshow",
   "context.copyImage": "Copy image",
+  "context.extractQr": "Extract QR code",
   "context.copyFile": "Copy file",
   "context.copyFilePath": "Copy file path",
   "context.unfavorite": "Remove from favorites",
@@ -387,5 +390,25 @@
   "assoc.registryDeleteFailed": "Failed to delete registry value (error {0})",
   "assoc.registryReadFailed": "Failed to read registry value (error {0})",
   "assoc.registryCreateFailed": "Failed to create registry key (error {0})",
-  "assoc.registryPathEmpty": "Registry path is empty"
+  "assoc.registryPathEmpty": "Registry path is empty",
+
+  "qr.title": "Extract QR code",
+  "qr.scanning": "Scanning for QR codes…",
+  "qr.emptyTitle": "No QR code found",
+  "qr.emptyHint": "No readable QR code was detected in this image.",
+  "qr.errorTitle": "Unable to read this image",
+  "qr.errorHint": "An error occurred while reading this image.",
+  "qr.close": "Close",
+  "qr.copy": "Copy",
+  "qr.openLink": "Open link",
+  "qr.item": "QR code {0}",
+  "qr.emptyValue": "(empty)",
+  "qr.count": {
+    "one": "1 QR code found",
+    "other": "{count} QR codes found"
+  },
+  "toast.qrNoImage": "No image selected for QR extraction",
+  "toast.qrCopied": "QR code content copied",
+  "toast.qrLinkUnavailable": "Links cannot be opened on this platform",
+  "toast.qrLinkFailed": "Unable to open link"
 }

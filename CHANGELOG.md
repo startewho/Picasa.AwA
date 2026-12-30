@@ -2,6 +2,15 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.24 提取二维码
+
+- **二维码识别引擎**：新增 `Picasa.AwA.Imaging.QrCodeScanner`，引入纯托管 `ZXing.Net 0.16.11`（`Directory.Build.props` 新增 `ZXingNetVersion`）；将解码后的预乘 BGRA 像素按白底合成透明通道并转 8 位灰度，识别正向/反色、单张/多张二维码并去重，支持 UTF-8 负载与任意角度；不使用平台图像绑定，桌面/Android/浏览器 WASM 共用，无反射序列化，兼容 NativeAOT。
+- **提取流程**：`AppStore.QrExtraction`（`QrExtractionState` / `QrExtractionPhase`）管理扫描中 / 已找到 / 未找到 / 错误状态；按预览分辨率解码，若未命中且源图被缩小则自动以显示完整分辨率重试；查看器按当前多页/图标尺寸帧提取；切换图片或关闭窗口会取消后台任务。结果支持复制到剪贴板，http/https 链接通过 `PlatformServices.Launcher` 打开（拒绝 `javascript:` / `file:` 等非安全协议）。
+- **入口与界面**：查看器顶栏新增扫码按钮、图片右键菜单新增“提取二维码”、快捷键 `Ctrl+Shift+Q`；新增模态 `QrOverlay`（`QrExtraction` 状态驱动），显示扫描动画、未找到/读取失败提示、结果列表（`二维码 N`、打开链接、复制）与关闭按钮；使用 AwA.Arc `Card` / `Button` 与现有主题变量，支持暗/亮主题与移动端窄屏，Esc、Android 返回键、鼠标 X1 均可关闭，关闭后焦点回到主界面。
+- **本地化**：`Locales/zh-CN.json` 与 `Locales/en.json` 各新增 19 个键（共 372 键，键集合一致），覆盖入口、结果、空状态、错误、复制与链接提示。
+- **预览与冒烟**：`PicasaApplication.AutoExtractQr`、Preview 工具 `--qr` 与桌面 `--smoke-qr` 可在启动后自动触发当前图片二维码提取，用于截图与 NativeAOT 冒烟。
+- **验证**：新增 3 个成像测试（Unicode 负载、多张/反色、透明背景）与 3 个界面/状态测试（查看器按钮识别并复制、右键菜单无码提示与快捷键、链接协议校验），完整 68 个 xUnit 测试通过；Preview `--qr` 截图无诊断错误；桌面 NativeAOT `0.24.0 --software --smoke-test --smoke-qr` 冒烟通过；Browser Release 构建与发布通过。
+
 ## v0.23 配置文件改为 INI（NativeAOT 兼容）
 
 - **INI 配置**：应用数据目录配置文件由 `lists.txt` 改为 `settings.ini`，采用标准 INI 分节：`[General]`（`theme` / `language` / `includeSubfolders` / `previewMaxMegapixels`）、`[Favorites]`、`[Recent]`、`[ExternalApps]`；外部程序字段继续使用 Base64 编码以兼容任意路径/参数。

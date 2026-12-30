@@ -85,6 +85,14 @@ public sealed class PicasaShell : Component
                 if (_mounted) _store.OpenSettings();
             });
         }
+        if (PicasaApplication.AutoExtractQr)
+        {
+            PicasaApplication.AutoExtractQr = false;
+            Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(300), () =>
+            {
+                if (_mounted) _store.ExtractQrCode();
+            });
+        }
     }
 
     /// <summary>
@@ -126,6 +134,11 @@ public sealed class PicasaShell : Component
             _store.CloseSettings();
             return;
         }
+        if (_store.QrExtraction.Peek() is not null)
+        {
+            _store.CloseQrExtraction();
+            return;
+        }
         if (_store.ContextMenu.Peek() is not null)
         {
             _rootRef.Current?.Focus();
@@ -158,6 +171,7 @@ public sealed class PicasaShell : Component
         var screen = _store.Screen.Value;
         bool light = _store.IsLightTheme.Value;
         bool settingsOpen = _store.SettingsOpen.Value;
+        bool qrOpen = _store.QrExtraction.Value is not null;
         UseEffect(() =>
         {
             if (HostWindow is { } window) window.Theme = light ? WindowTheme.Light : WindowTheme.Dark;
@@ -168,6 +182,11 @@ public sealed class PicasaShell : Component
             if (!settingsOpen && _rootRef.Current is { } appRoot) appRoot.Focus();
             return (Action?)null;
         }, settingsOpen);
+        UseEffect(() =>
+        {
+            if (!qrOpen && _rootRef.Current is { } appRoot) appRoot.Focus();
+            return (Action?)null;
+        }, qrOpen);
         UseEffect(() =>
         {
             // Keep keyboard shortcuts working when the previous focus target was removed (e.g. returning from viewer).
@@ -197,6 +216,7 @@ public sealed class PicasaShell : Component
                     new DragDropOverlay(),
                     new ContextMenuOverlay(),
                     new SettingsOverlay(),
+                    new QrOverlay(),
                 ],
             },
         });
@@ -211,6 +231,11 @@ public sealed class PicasaShell : Component
         if (_store.SettingsOpen.Peek())
         {
             _store.CloseSettings();
+            return;
+        }
+        if (_store.QrExtraction.Peek() is not null)
+        {
+            _store.CloseQrExtraction();
             return;
         }
         if (_store.ContextMenu.Peek() is not null)
@@ -293,6 +318,16 @@ public sealed class PicasaShell : Component
             return;
         }
 
+        if (_store.QrExtraction.Peek() is not null)
+        {
+            if (e.Key == "Escape")
+            {
+                _store.CloseQrExtraction();
+                e.PreventDefault();
+            }
+            return;
+        }
+
         if (_store.ContextMenu.Peek() is not null)
         {
             if (e.Key == "Escape")
@@ -338,6 +373,11 @@ public sealed class PicasaShell : Component
             else if (string.Equals(e.Key, "c", StringComparison.OrdinalIgnoreCase))
             {
                 _store.CopyImageAsync(Platform);
+                e.PreventDefault();
+            }
+            else if ((e.Modifiers & KeyModifiers.Shift) != 0 && e.PhysicalKey == PhysicalKey.KeyQ)
+            {
+                _store.ExtractQrCode();
                 e.PreventDefault();
             }
             return;

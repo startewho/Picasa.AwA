@@ -80,6 +80,7 @@ internal sealed class ContextMenuOverlay : Component
 
             items.Add(Separator());
             items.Add(new(this.T("context.copyImage"), ArcIcons.Copy, "Ctrl+C", "copy-image", () => store.CopyImageAsync(platform, item)));
+            items.Add(new(this.T("context.extractQr"), ArcIcons.ScanText, null, "extract-qr", () => store.ExtractQrCode(item)));
             if (!string.IsNullOrWhiteSpace(item.FilePath))
             {
                 bool canFiles = RecycleBin.IsDesktopFileSystem && (platform.Clipboard.SupportedFormats & ClipboardFormats.Files) != 0;

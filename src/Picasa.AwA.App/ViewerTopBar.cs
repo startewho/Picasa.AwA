@@ -47,6 +47,7 @@ internal sealed class ViewerTopBar : Component
         }
         right.Add(Ui.IconButton(ArcIcons.Heart, fav ? this.T("viewer.unfavorite") : this.T("viewer.favorite"), _ => store.ToggleFavoriteCurrent(), favorited: fav, size: "18px"));
         right.Add(Ui.IconButton(ArcIcons.Play, this.T("viewer.slideshow"), _ => store.StartSlideshow(), size: "18px", tooltip: this.T("viewer.slideshowTooltip")));
+        right.Add(Ui.IconButton(ArcIcons.ScanText, this.T("viewer.extractQr"), _ => store.ExtractQrCode(), size: "18px", extraClass: "extract-qr-btn", tooltip: this.T("viewer.extractQrTooltip")));
         right.Add(Ui.IconButton(ArcIcons.Info, infoOpen ? this.T("viewer.hideInfo") : this.T("viewer.showInfo"), _ => store.ToggleInfo(), active: infoOpen, size: "18px", tooltip: this.T("viewer.infoTooltip")));
         right.Add(Ui.IconButton(ArcIcons.Rows2, stripOpen ? this.T("viewer.hideFilmstrip") : this.T("viewer.showFilmstrip"), _ => store.FilmstripOpen.Value = !store.FilmstripOpen.Value, active: stripOpen, size: "18px", tooltip: this.T("viewer.filmstripTooltip")));
         right.Add(Ui.IconButton(ArcIcons.Settings, this.T("common.settings"), _ => store.OpenSettings(), size: "18px", extraClass: "desktop-only"));

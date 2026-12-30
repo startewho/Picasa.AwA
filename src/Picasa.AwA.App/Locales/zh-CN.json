@@ -94,6 +94,8 @@
   "viewer.hideInfo": "隐藏信息",
   "viewer.showInfo": "图片信息",
   "viewer.infoTooltip": "图片信息（I）",
+  "viewer.extractQr": "提取二维码",
+  "viewer.extractQrTooltip": "提取图片中的二维码（Ctrl+Shift+Q）",
   "viewer.hideFilmstrip": "隐藏预览带",
   "viewer.showFilmstrip": "显示预览带",
   "viewer.filmstripTooltip": "底部缩略图预览带（F）",
@@ -135,6 +137,7 @@
   "context.viewThis": "查看这张",
   "context.slideshow": "幻灯片播放",
   "context.copyImage": "复制图片",
+  "context.extractQr": "提取二维码",
   "context.copyFile": "复制文件",
   "context.copyFilePath": "复制文件路径",
   "context.unfavorite": "取消收藏",
@@ -379,5 +382,24 @@
   "assoc.registryDeleteFailed": "删除注册表值失败（错误 {0}）",
   "assoc.registryReadFailed": "读取注册表值失败（错误 {0}）",
   "assoc.registryCreateFailed": "创建注册表项失败（错误 {0}）",
-  "assoc.registryPathEmpty": "注册表路径为空"
+  "assoc.registryPathEmpty": "注册表路径为空",
+
+  "qr.title": "提取二维码",
+  "qr.scanning": "正在识别二维码…",
+  "qr.emptyTitle": "未找到二维码",
+  "qr.emptyHint": "这张图片中没有检测到可识别的二维码。",
+  "qr.errorTitle": "无法读取这张图片",
+  "qr.errorHint": "读取图片时发生错误。",
+  "qr.close": "关闭",
+  "qr.copy": "复制",
+  "qr.openLink": "打开链接",
+  "qr.item": "二维码 {0}",
+  "qr.emptyValue": "（空内容）",
+  "qr.count": {
+    "other": "找到 {count} 个二维码"
+  },
+  "toast.qrNoImage": "没有可提取二维码的图片",
+  "toast.qrCopied": "已复制二维码内容",
+  "toast.qrLinkUnavailable": "当前平台无法打开链接",
+  "toast.qrLinkFailed": "无法打开链接"
 }

@@ -52,6 +52,8 @@ public sealed class AppStore
     private int _frameGen;
     private int _toastSeq;
     private int _contextSeq;
+    private CancellationTokenSource? _qrCts;
+    private int _qrGen;
     private bool _upgradeInFlight;
     private TimeSpan _slideshowDue = TimeSpan.MinValue;
 
@@ -146,6 +148,7 @@ public sealed class AppStore
     public State<string> FrameNote { get; } = new("");
     public State<bool> IsAnimationPlaying { get; } = new(false);
     public State<int> CurrentFrameIndex { get; } = new(0);
+    public State<QrExtractionState?> QrExtraction { get; } = new((QrExtractionState?)null);
 
     // ---- slideshow state
     public State<bool> IsSlideshowActive { get; } = new(false);
@@ -746,6 +749,7 @@ public sealed class AppStore
         StopDocumentWork();
         ResetLazyInspection();
         CloseContextMenu();
+        CloseQrExtraction();
         if (IsDragOver.Peek()) IsDragOver.Value = false;
         StopSlideshow();
         Screen.Value = AppScreen.Library;
@@ -2258,6 +2262,140 @@ public sealed class AppStore
         });
     }
 
+    // ------------------------------------------------------------------ QR code extraction
+
+    private void CancelQrExtraction()
+    {
+        _qrGen++;
+        try { _qrCts?.Cancel(); } catch { }
+        _qrCts?.Dispose();
+        _qrCts = null;
+    }
+
+    public void CloseQrExtraction()
+    {
+        CancelQrExtraction();
+        if (QrExtraction.Peek() is not null) QrExtraction.Value = null;
+    }
+
+    /// <summary>Starts QR code extraction for the current viewer image or the selected library item.</summary>
+    public void ExtractQrCode(MediaItem? item = null)
+    {
+        item ??= Screen.Peek() == AppScreen.Viewer ? ActiveItem() : SelectedItem();
+        if (item is null)
+        {
+            Toast(Tr("toast.qrNoImage"));
+            return;
+        }
+        CloseContextMenu();
+        CancelQrExtraction();
+        int gen = _qrGen;
+        var cts = new CancellationTokenSource();
+        _qrCts = cts;
+        var ct = cts.Token;
+
+        int frameIndex = 0;
+        if (Screen.Peek() == AppScreen.Viewer && string.Equals(ActiveItem()?.Id, item.Id, StringComparison.Ordinal))
+        {
+            var header = ActiveHeader.Peek();
+            if (header is { FrameKind: FrameKind.Pages or FrameKind.IconSizes, FrameCount: > 1 })
+                frameIndex = Math.Clamp(CurrentFrameIndex.Peek(), 0, header.FrameCount - 1);
+        }
+
+        QrExtraction.Value = new QrExtractionState(gen, QrExtractionPhase.Scanning, item.Name, Array.Empty<string>(), "");
+        long previewBudget = EffectivePreviewPixels;
+        long displayBudget = EffectiveDisplayPixels;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var decoded = await _codec.DecodeFrameAsync(item, frameIndex, previewBudget, ct).ConfigureAwait(false);
+                var found = QrCodeScanner.ScanBgra(decoded.Pixels, decoded.Width, decoded.Height, decoded.Stride);
+                if (found.Count == 0 && decoded.WasDownscaled && displayBudget > previewBudget)
+                {
+                    // Small QR codes can disappear during preview downscaling; retry once at full display detail.
+                    ct.ThrowIfCancellationRequested();
+                    decoded = await _codec.DecodeFrameAsync(item, frameIndex, displayBudget, ct).ConfigureAwait(false);
+                    found = QrCodeScanner.ScanBgra(decoded.Pixels, decoded.Width, decoded.Height, decoded.Stride);
+                }
+                var values = new List<string>(found).ToArray();
+                Post(() =>
+                {
+                    if (gen != _qrGen || ct.IsCancellationRequested) return;
+                    if (ReferenceEquals(_qrCts, cts)) _qrCts = null;
+                    try { cts.Dispose(); } catch { }
+                    QrExtraction.Value = new QrExtractionState(
+                        gen,
+                        values.Length > 0 ? QrExtractionPhase.Found : QrExtractionPhase.NotFound,
+                        item.Name,
+                        values,
+                        "");
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Post(() =>
+                {
+                    if (gen != _qrGen || ct.IsCancellationRequested) return;
+                    if (ReferenceEquals(_qrCts, cts)) _qrCts = null;
+                    try { cts.Dispose(); } catch { }
+                    QrExtraction.Value = new QrExtractionState(gen, QrExtractionPhase.Error, item.Name, Array.Empty<string>(), FriendlyError(item, ex));
+                });
+            }
+        }, ct);
+    }
+
+    public void CopyQrText(PlatformServices platform, string text)
+    {
+        var clipboard = platform.Clipboard;
+        if (!clipboard.IsSupported || (clipboard.SupportedFormats & ClipboardFormats.Text) == 0)
+        {
+            Toast(Tr("toast.clipboardUnsupported"));
+            return;
+        }
+        StartTextClipboardCopy(platform, text, Tr("toast.qrCopied"));
+    }
+
+    public static bool TryGetQrLink(string? text, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var parsed)) return false;
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        uri = parsed;
+        return true;
+    }
+
+    public void OpenQrLink(PlatformServices platform, string text)
+    {
+        if (!TryGetQrLink(text, out var uri)) return;
+        var launcher = platform.Launcher;
+        bool canLaunch;
+        try { canLaunch = launcher.IsSupported && launcher.CanLaunchUri(uri); }
+        catch { canLaunch = false; }
+        if (!canLaunch)
+        {
+            Toast(Tr("toast.qrLinkUnavailable"));
+            return;
+        }
+        Task<bool> task;
+        try { task = launcher.LaunchUriAsync(uri); }
+        catch { task = Task.FromResult(false); }
+        _ = CompleteQrLinkAsync(task);
+    }
+
+    private async Task CompleteQrLinkAsync(Task<bool> task)
+    {
+        bool ok;
+        try { ok = await task.ConfigureAwait(false); }
+        catch { ok = false; }
+        if (!ok) Post(() => Toast(Tr("toast.qrLinkFailed")));
+    }
+
     private void ForgetStoredItem(MediaItem item)
     {
         if (OperatingSystem.IsBrowser() && string.IsNullOrEmpty(item.FilePath)) _sessionItems.Remove(item.Id);
@@ -2563,6 +2701,7 @@ public sealed class AppStore
         CancelScan();
         CancelFolderFill();
         CancelLazyInspection();
+        CancelQrExtraction();
         _docGen++;
         _animGen++;
         StopDocumentWork();

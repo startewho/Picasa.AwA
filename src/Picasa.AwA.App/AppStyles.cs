@@ -1765,6 +1765,18 @@ internal static class AppStyles
             .assoc-card {
                 width: 100%;
             }
+
+            .qr-overlay {
+                padding: 10px;
+            }
+
+            .qr-dialog {
+                max-height: 88vh;
+            }
+
+            .qr-result-head {
+                flex-wrap: wrap;
+            }
         }
 
         /* ------------------------------------------------ thin scrollbars */
@@ -1774,7 +1786,8 @@ internal static class AppStyles
         .sidebar,
         .context-menu,
         .settings-nav,
-        .settings-scroll-area {
+        .settings-scroll-area,
+        .qr-dialog-body {
             scrollbar-width: thin;
             scrollbar-color: var(--app-scroll-thumb) transparent;
         }
@@ -2361,7 +2374,207 @@ internal static class AppStyles
             gap: 6px;
         }
 
+        /* ------------------------------------------------ QR extraction */
+
+        .qr-overlay {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 210;
+            padding: 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: rgba(3, 5, 9, 0.64);
+            animation: app-fade-in 130ms ease-out;
+        }
+
+        .qr-dialog {
+            width: 520px;
+            max-width: 100%;
+            max-height: min(78vh, 660px);
+            border-radius: 10px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            background-color: var(--app-panel);
+            border: 1px solid var(--app-sheet-border);
+            box-shadow: 0 30px 90px rgba(0, 0, 0, 0.58);
+        }
+
+        .qr-dialog-head {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            padding: 14px 12px 12px 16px;
+            border-bottom: 1px solid var(--app-border-soft);
+        }
+
+        .qr-dialog-icon {
+            width: 34px;
+            height: 34px;
+            flex-shrink: 0;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--app-accent-soft);
+            border: 1px solid rgba(79, 141, 247, 0.22);
+            color: var(--app-accent-text-soft);
+        }
+
+        .qr-dialog-titles {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .qr-dialog-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--app-text-strong);
+        }
+
+        .qr-dialog-sub {
+            font-size: 11px;
+            color: var(--app-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .qr-dialog-body {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .qr-dialog-foot {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            border-top: 1px solid var(--app-border-soft);
+        }
+
+        .qr-foot-spacer {
+            flex: 1;
+        }
+
+        .qr-count {
+            font-size: 11px;
+            color: var(--app-text-muted);
+        }
+
+        .qr-status {
+            min-height: 190px;
+            padding: 24px 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            text-align: center;
+        }
+
+        .qr-status-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--app-surface-muted);
+            color: var(--app-text-muted);
+        }
+
+        .qr-status-icon.loading {
+            background-color: transparent;
+            color: var(--app-accent-text-soft);
+            animation: app-spin 900ms linear infinite;
+        }
+
+        .qr-status-icon.error {
+            background-color: var(--app-danger-icon-bg);
+            color: var(--app-danger-icon);
+        }
+
+        .qr-status-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--app-text-strong);
+        }
+
+        .qr-status-text {
+            max-width: 380px;
+            font-size: 12px;
+            line-height: 1.55;
+            color: var(--app-text-muted);
+            word-break: break-word;
+        }
+
+        .qr-results {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .qr-result {
+            padding: 12px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            background-color: var(--app-surface-raised);
+            border: 1px solid var(--app-border-soft);
+        }
+
+        .qr-result-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .qr-result-index {
+            flex: 1;
+            min-width: 0;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: var(--app-text-muted);
+        }
+
+        .qr-result-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        .qr-result-text {
+            font-size: 13px;
+            line-height: 1.5;
+            color: var(--app-text);
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
         /* ------------------------------------------------ motion */
+
+        @keyframes app-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
 
         @keyframes app-fade-in {
             from { opacity: 0; }

@@ -1319,4 +1319,93 @@ public sealed class FeatureTests
         }
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
     }
+
+    [Fact]
+    public void Viewer_extract_qr_button_shows_payload_and_copies_it()
+    {
+        const string payload = "https://example.com/qr-test?id=42";
+        string dir = TestFiles.CreateQrDirectory(payload);
+        try
+        {
+            PicasaApplication.StartupArgument = Path.Combine(dir, "qr-code.png");
+            PicasaApplication.AutoOpenIndex = -1;
+            PicasaApplication.AutoOpenInfo = false;
+            using var s = Start();
+            Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "qr-code.png", 12000),
+                "QR sample did not open in viewer");
+            Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
+            var store = StoreOf(s);
+            var button = ByClass(s, "extract-qr-btn");
+            Assert.NotNull(button);
+            ClickAt(s, button!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => ByClass(s, "qr-dialog") is not null, 4000), "QR dialog did not open");
+            Assert.True(PumpUntil(s, () => store.QrExtraction.Peek()?.Phase == QrExtractionPhase.Found, 12000),
+                "QR extraction did not finish: " + store.QrExtraction.Peek()?.Phase + " " + store.QrExtraction.Peek()?.Error);
+            Assert.Equal(payload, store.QrExtraction.Peek()!.Values[0]);
+            Assert.True(PumpUntil(s, () => ByClass(s, "qr-result-text")?.TextContent.Contains(payload) == true, 4000), "QR payload was not shown");
+            Assert.NotNull(ByClass(s, "qr-open-btn"));
+            var copy = ByClass(s, "qr-copy-btn");
+            Assert.NotNull(copy);
+            ClickAt(s, copy!.GetBoundingRect().Center);
+            Assert.True(PumpUntil(s, () => s.Platform.HeadlessClipboard.Text == payload, 4000),
+                "QR payload was not copied: " + s.Platform.HeadlessClipboard.Text);
+            s.Window.TypeKey(PhysicalKey.Escape);
+            Pump(s, 2);
+            Assert.Null(ByClass(s, "qr-dialog"));
+            Assert.Null(store.QrExtraction.Peek());
+            Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Context_menu_extract_qr_reports_when_image_has_no_code()
+    {
+        PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
+        PicasaApplication.AutoOpenIndex = -1;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start();
+        var store = StoreOf(s);
+        Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
+        var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
+        Assert.NotNull(tile);
+        ClickAt(s, tile!.GetBoundingRect().Center, PointerButtons.Right);
+        Assert.True(PumpUntil(s, () => ByClass(s, "context-menu") is not null), "context menu did not open");
+        var entry = All(s, e => e.HasClass("ctx-item") && e.GetAttribute("data-action") == "extract-qr").FirstOrDefault();
+        Assert.NotNull(entry);
+        ClickAt(s, entry!.GetBoundingRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "qr-empty") is not null, 12000),
+            "empty QR state did not appear: " + store.QrExtraction.Peek()?.Phase);
+        Assert.Equal(QrExtractionPhase.NotFound, store.QrExtraction.Peek()!.Phase);
+        Assert.Null(ByClass(s, "context-menu"));
+        var close = ByClass(s, "qr-close-btn");
+        Assert.NotNull(close);
+        ClickAt(s, close!.GetBoundingRect().Center);
+        Assert.True(PumpUntil(s, () => ByClass(s, "qr-dialog") is null), "QR dialog did not close");
+
+        // Ctrl+Shift+Q is the keyboard entry point for the selected/active image.
+        s.Window.TypeKey(PhysicalKey.KeyQ, KeyModifiers.Control | KeyModifiers.Shift);
+        Assert.True(PumpUntil(s, () => ByClass(s, "qr-dialog") is not null, 4000), "QR shortcut did not open the dialog");
+        Assert.True(PumpUntil(s, () => ByClass(s, "qr-empty") is not null, 12000));
+        s.Window.TypeKey(PhysicalKey.Escape);
+        Pump(s, 2);
+        Assert.Null(ByClass(s, "qr-dialog"));
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void Qr_link_detection_only_allows_http_and_https()
+    {
+        Assert.True(AppStore.TryGetQrLink("https://example.com/a?b=1", out var https));
+        Assert.Equal("https://example.com/a?b=1", https.AbsoluteUri);
+        Assert.True(AppStore.TryGetQrLink(" http://example.com/path ", out var http));
+        Assert.Equal("http://example.com/path", http.AbsoluteUri);
+        Assert.False(AppStore.TryGetQrLink("javascript:alert(1)", out _));
+        Assert.False(AppStore.TryGetQrLink("file:///C:/Windows/win.ini", out _));
+        Assert.False(AppStore.TryGetQrLink("not a url", out _));
+        Assert.False(AppStore.TryGetQrLink("", out _));
+    }
 }

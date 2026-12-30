@@ -340,4 +340,59 @@ public sealed class ImagingTests
         }
         finally { bmp.Dispose(); }
     }
+
+    [Fact]
+    public async Task Qr_scanner_extracts_unicode_payload_from_decoded_image()
+    {
+        const string payload = "https://example.com/图片?q=1&name=测试";
+        string dir = TestFiles.CreateQrDirectory(payload);
+        try
+        {
+            var codec = new ImageCodecService();
+            var item = MediaItem.FromPath(Path.Combine(dir, "qr-code.png"));
+            var decoded = await codec.DecodeFrameAsync(item, 0, 48_000_000);
+            var results = QrCodeScanner.ScanBgra(decoded.Pixels, decoded.Width, decoded.Height, decoded.Stride);
+            Assert.Contains(payload, results);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Qr_scanner_detects_multiple_normal_and_inverted_codes()
+    {
+        const int cell = 300, gap = 40;
+        byte[] first = TestFiles.BuildQrBgra("https://example.com/first", cell);
+        byte[] second = TestFiles.BuildQrBgra("inverted payload", cell, inverted: true);
+        int width = cell * 2 + gap;
+        var sheet = new byte[width * cell * 4];
+        Array.Fill(sheet, (byte)255);
+        for (int y = 0; y < cell; y++)
+        {
+            Array.Copy(first, y * cell * 4, sheet, y * width * 4, cell * 4);
+            Array.Copy(second, y * cell * 4, sheet, (y * width + cell + gap) * 4, cell * 4);
+        }
+        var results = QrCodeScanner.ScanBgra(sheet, width, cell, width * 4);
+        Assert.Contains("https://example.com/first", results);
+        Assert.Contains("inverted payload", results);
+        Assert.Equal(2, results.Count);
+    }
+
+    [Fact]
+    public void Qr_scanner_composites_transparent_background_over_white()
+    {
+        const int size = 300;
+        byte[] px = TestFiles.BuildQrBgra("transparent qr", size);
+        for (int i = 0; i < px.Length; i += 4)
+        {
+            if (px[i] == 255)
+            {
+                px[i] = 0; px[i + 1] = 0; px[i + 2] = 0; px[i + 3] = 0;
+            }
+        }
+        var results = QrCodeScanner.ScanBgra(px, size, size, size * 4);
+        Assert.Contains("transparent qr", results);
+    }
 }

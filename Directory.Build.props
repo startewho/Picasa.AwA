@@ -17,5 +17,6 @@
     <AwAuiVersion>0.3.32</AwAuiVersion>
     <ArcVersion>0.3.11</ArcVersion>
     <SimdCodecsVersion>2.1.0</SimdCodecsVersion>
+    <ZXingNetVersion>0.16.11</ZXingNetVersion>
   </PropertyGroup>
 </Project>

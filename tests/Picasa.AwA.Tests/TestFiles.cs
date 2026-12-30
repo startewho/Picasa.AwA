@@ -1,9 +1,12 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Sdcb.SimdCodecs;
 using Sdcb.SimdCodecs.Abstractions;
+using ZXing;
+using ZXing.QrCode;
 
 namespace Picasa.AwA.Tests;
 
@@ -20,6 +23,48 @@ internal static class TestFiles
     }
 
     public static string LargeImageDirectory { get; } = CreateLargeImageDirectory(4000, 3000);
+
+    public static string CreateQrDirectory(string payload, string fileName = "qr-code.png")
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "qr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        WriteQrImage(Path.Combine(dir, fileName), payload);
+        return dir;
+    }
+
+    public static byte[] BuildQrBgra(string payload, int size = 360, bool inverted = false, int margin = 4)
+    {
+        var writer = new QRCodeWriter();
+        var hints = new Dictionary<EncodeHintType, object?>
+        {
+            [EncodeHintType.MARGIN] = margin,
+            [EncodeHintType.CHARACTER_SET] = "UTF-8",
+        };
+        var matrix = writer.encode(payload, BarcodeFormat.QR_CODE, size, size, hints);
+        var px = new byte[size * size * 4];
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                bool dark = matrix[x, y];
+                bool bright = inverted ? dark : !dark;
+                byte value = bright ? (byte)255 : (byte)0;
+                int i = (y * size + x) * 4;
+                px[i] = value;
+                px[i + 1] = value;
+                px[i + 2] = value;
+                px[i + 3] = 255;
+            }
+        }
+        return px;
+    }
+
+    public static void WriteQrImage(string path, string payload, int size = 360, bool inverted = false)
+    {
+        byte[] px = BuildQrBgra(payload, size, inverted);
+        using var fs = File.Create(path);
+        ImageCodecs.Encode(px, size, size, PixelFormat.Bgra32, ImageFormat.Png, fs, stride: size * 4);
+    }
 
     public static string CreateLargeImageDirectory(int width = 3000, int height = 2000)
     {

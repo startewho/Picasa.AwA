@@ -17,6 +17,9 @@ public sealed class PicasaApplication : Application
     /// <summary>Headless preview/test hook: open the info panel when entering the viewer.</summary>
     public static bool AutoOpenInfo { get; set; }
 
+    /// <summary>Headless preview/smoke hook: start QR extraction once after the shell mounts.</summary>
+    public static bool AutoExtractQr { get; set; }
+
     /// <summary>Headless preview/test hook: force light/dark theme at startup (null = use persisted preference).</summary>
     public static bool? ForceLightTheme { get; set; }
 

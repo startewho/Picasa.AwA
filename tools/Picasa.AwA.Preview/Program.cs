@@ -54,6 +54,7 @@ public static class Program
         PicasaApplication.StartupArgument = folder;
         PicasaApplication.AutoOpenIndex = viewer;
         PicasaApplication.AutoOpenInfo = Array.IndexOf(args, "--info") >= 0;
+        PicasaApplication.AutoExtractQr = Array.IndexOf(args, "--qr") >= 0;
         PicasaApplication.ForceLightTheme = Array.IndexOf(args, "--light") >= 0;
 
         var platform = new HeadlessPlatform { DefaultScale = scale };
