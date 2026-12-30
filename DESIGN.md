@@ -972,3 +972,9 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - `AppStore.LoadActive` 改用 `DecodeFirstFrameWithInfoAsync(item, PreviewPixels, readMetadata:false)`，移除关键路径上的 `InspectAsync(readMetadata:true)`；`ActiveHeader`/`ActiveExif` 先设置基础值，解码完成后若 `InfoOpen` 为 true 则调用 `StartActiveMetadataLoad`。
 - 元数据懒加载：`_metaCts`/`_metadataItemId` 配合 `StopDocumentWork` 取消旧请求；`ToggleInfo` / `SetInfoOpen`（工具栏、快捷键 `I`、信息面板关闭按钮）在打开面板且当前 `DocumentPhase.Ready` 时按需后台 `InspectAsync(readMetadata:true)` 并更新 `ActiveHeader`（含 ICC 描述）与 `ActiveExif`。`EnterViewer` 的 `AutoOpenInfo` 会在首帧 Ready 时自动触发。
 - 新增 `ImagingTests.Decode_first_frame_returns_header_and_bitmap_in_one_open` 验证静态图头/位图一次返回、动画不构建金字塔。
+
+### P1b 视口自适应预览预算与首帧后构建金字塔
+
+- `StageController.PreviewDecodeBudget()`：视口未测量时按 1600×1000 估算；按 `width × height × dpr² × 1.75` 计算，桌面 clamp 到 1.5 MP–`AppLimits.PreviewPixels`(8 MP)，移动/浏览器 clamp 到 1 MP–3 MP。`LoadActive` 在 UI 线程取预算后传入 `DecodeFirstFrameWithInfoAsync`。
+- `CanUpgrade` 不再比较固定 `AppLimits.PreviewPixels`，改为 `WasDownscaled && decodedPixels < sourcePixels && sourcePixels <= AppLimits.DisplayPixels`，确保预算降低后所有可完整解码的降采样预览在放大到 100% 时仍触发 `UpgradeResolutionAsync`。
+- 首帧关键路径不再同步构建 `BitmapPyramid`：`DecodeFirstFrameWithInfoAsync` 增加 `buildDisplayLevels` 可选参数（默认 true 保持直接调用兼容），`LoadActive` 传 false；提交显示 Post 前只复制一份 `CloneBitmapForDisplayLevels` 快照（避免切换图片时被 `Stage` 回收产生竞态），提交首帧后在同一后台任务中用 `ImageCodecService.BuildDisplayLevels` 构建层级，完成后通过 `StageController.AttachDisplayLevels(owner, levels)` 在当前 owned bitmap 仍匹配时安装，过期则直接释放。`Decode_first_frame_returns_header_and_bitmap_in_one_open` 增加无层级 + 快照后台构建断言。

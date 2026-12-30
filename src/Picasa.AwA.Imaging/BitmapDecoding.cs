@@ -68,7 +68,7 @@ public sealed partial class ImageCodecService
     /// Opens the image once, builds its header (optionally reading EXIF/ICC metadata) and decodes frame 0.
     /// Display pyramid levels are built for still/multi-page images but skipped for animations.
     /// </summary>
-    public async Task<DecodedFirstFrame> DecodeFirstFrameWithInfoAsync(MediaItem item, long maxPixels, bool readMetadata, CancellationToken ct = default)
+    public async Task<DecodedFirstFrame> DecodeFirstFrameWithInfoAsync(MediaItem item, long maxPixels, bool readMetadata, bool buildDisplayLevels = true, CancellationToken ct = default)
     {
         maxPixels = Math.Max(65_536, maxPixels);
         return await Task.Run(async () =>
@@ -78,10 +78,30 @@ public sealed partial class ImageCodecService
             var frame = decoder.GetFrame(0);
             var info = frame.Info;
             var header = BuildHeader(item, decoder, frame, info, readMetadata, out var exif);
-            var decoded = DecodeFrameToBitmapCore(frame, maxPixels, header.FrameKind != FrameKind.Animation, ct);
+            var decoded = DecodeFrameToBitmapCore(frame, maxPixels, buildDisplayLevels && header.FrameKind != FrameKind.Animation, ct);
             return new DecodedFirstFrame(header, exif, decoded);
         }, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Creates a detached snapshot of a displayed bitmap so pyramid levels can be built off the UI thread safely.</summary>
+    public static Bitmap CloneBitmapForDisplayLevels(Bitmap source)
+    {
+        var copy = new Bitmap(new PixelSize(source.Width, source.Height), AwAUI.Graphics.PixelFormat.Bgra8888);
+        try
+        {
+            source.CopyTo(copy);
+            copy.Invalidate();
+            return copy;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Builds downscaled display levels from a detached snapshot (call off the UI thread).</summary>
+    public static IReadOnlyList<Bitmap> BuildDisplayLevels(Bitmap source) => BitmapPyramid.BuildLevels(source);
 
     private static BitmapDecodeResult DecodeFrameToBitmapCore(ImageFrame frame, long maxPixels, bool buildDisplayLevels, CancellationToken ct)
     {

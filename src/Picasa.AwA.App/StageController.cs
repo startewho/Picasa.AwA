@@ -1050,6 +1050,52 @@ public sealed class StageController
         return levels[^1];
     }
 
+    /// <summary>Replaces display pyramid levels for a still-current owned bitmap (UI thread). Stale levels are disposed.</summary>
+    public void AttachDisplayLevels(Bitmap owner, IReadOnlyList<Bitmap> levels)
+    {
+        bool matches = _ownsBitmap && ReferenceEquals(_bitmap, owner);
+        if (!matches)
+        {
+            foreach (var level in levels) Retire(level);
+            return;
+        }
+        var next = new List<Bitmap>();
+        foreach (var level in levels)
+        {
+            if (!ReferenceEquals(level, owner) && level.Width < owner.Width && level.Height < owner.Height) next.Add(level);
+            else Retire(level);
+        }
+        next.Sort(static (a, b) => b.Width != a.Width ? b.Width.CompareTo(a.Width) : b.Height.CompareTo(a.Height));
+        for (int i = next.Count - 1; i > 0; i--)
+        {
+            if (next[i].Width == next[i - 1].Width && next[i].Height == next[i - 1].Height)
+            {
+                Retire(next[i]);
+                next.RemoveAt(i);
+            }
+        }
+        foreach (var old in _levels) Retire(old);
+        _levels.Clear();
+        _levels.AddRange(next);
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Initial decode budget sized to the current stage viewport (device pixels × oversampling) instead of a
+    /// fixed 8 MP / 3 MP budget; zooming later upgrades to DisplayPixels detail on demand.
+    /// </summary>
+    public long PreviewDecodeBudget()
+    {
+        double width = _hasViewport && _viewportWidth > 0 ? _viewportWidth : 1600;
+        double height = _hasViewport && _viewportHeight > 0 ? _viewportHeight : 1000;
+        double dpr = _dpr > 0 ? _dpr : 1.0;
+        double physical = width * height * dpr * dpr * 1.75;
+        bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
+        long minimum = mobile ? 1_000_000 : 1_500_000;
+        long maximum = AppLimits.PreviewPixels;
+        return Math.Clamp((long)Math.Ceiling(physical), minimum, maximum);
+    }
+
     private void EnsureViewport()
     {
         if (!_hasViewport) return;

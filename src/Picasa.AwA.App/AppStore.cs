@@ -1403,6 +1403,7 @@ public sealed class AppStore
         // Do not flash a thumbnail placeholder here: while switching, StageController keeps the outgoing image on
         // screen until the new decode finishes; on first open the stage shows its loading state and then the fitted image.
         Stage.SetEmpty();
+        long previewBudget = Stage.PreviewDecodeBudget();
 
         _ = Task.Run(async () =>
         {
@@ -1411,10 +1412,17 @@ public sealed class AppStore
             {
                 // One decoder open: build header + decode frame 0 together. EXIF/ICC metadata is deferred until
                 // the info panel is actually opened (or loaded in the background after the image is visible).
-                first = await _codec.DecodeFirstFrameWithInfoAsync(item, AppLimits.PreviewPixels, readMetadata: false, ct).ConfigureAwait(false);
+                first = await _codec.DecodeFirstFrameWithInfoAsync(item, previewBudget, false, false, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var frameResult = first;
                 first = null;
+                Bitmap? pyramidSource = null;
+                if (frameResult.Header.FrameKind != FrameKind.Animation &&
+                    Math.Max(frameResult.Decode.Bitmap.Width, frameResult.Decode.Bitmap.Height) > 64)
+                {
+                    try { pyramidSource = ImageCodecService.CloneBitmapForDisplayLevels(frameResult.Decode.Bitmap); }
+                    catch { pyramidSource = null; }
+                }
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested)
@@ -1436,6 +1444,41 @@ public sealed class AppStore
                     else IsAnimationPlaying.Value = false;
                     if (InfoOpen.Peek()) StartActiveMetadataLoad(gen, item);
                 });
+
+                // Build the display pyramid after the first frame has been committed, from a detached snapshot
+                // so it can never race with the stage retiring the displayed bitmap on image switches.
+                if (pyramidSource is not null)
+                {
+                    IReadOnlyList<Bitmap>? levels = null;
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        levels = ImageCodecService.BuildDisplayLevels(pyramidSource);
+                    }
+                    catch (OperationCanceledException) { }
+                    catch { levels = null; }
+                    finally { pyramidSource.Dispose(); }
+                    if (levels is { Count: > 0 })
+                    {
+                        if (ct.IsCancellationRequested)
+                        {
+                            foreach (var level in levels) { try { level.Dispose(); } catch { } }
+                        }
+                        else
+                        {
+                            var builtLevels = levels;
+                            Post(() =>
+                            {
+                                if (gen != _docGen || ct.IsCancellationRequested)
+                                {
+                                    foreach (var level in builtLevels) { try { level.Dispose(); } catch { } }
+                                    return;
+                                }
+                                Stage.AttachDisplayLevels(frameResult.Decode.Bitmap, builtLevels);
+                            });
+                        }
+                    }
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1456,11 +1499,12 @@ public sealed class AppStore
         }, ct);
     }
 
-    /// <summary>True when the source has more pixels than the preview tier but still fits the full-detail budget.</summary>
+    /// <summary>True when the source has more pixels than the decoded preview and fits the full-detail budget.</summary>
     private static bool CanUpgrade(BitmapDecodeResult preview)
     {
         long sourcePixels = (long)preview.SourceWidth * preview.SourceHeight;
-        return preview.WasDownscaled && sourcePixels > AppLimits.PreviewPixels && sourcePixels <= AppLimits.DisplayPixels;
+        long decodedPixels = (long)preview.Width * preview.Height;
+        return preview.WasDownscaled && decodedPixels < sourcePixels && sourcePixels <= AppLimits.DisplayPixels;
     }
 
     private static string BuildDecodeNote(BitmapDecodeResult result, bool upgraded)

@@ -60,6 +60,21 @@ public sealed class ImagingTests
         }
         finally { stillResult.Decode.DisposeAll(); }
 
+        var noLevels = await codec.DecodeFirstFrameWithInfoAsync(still, 8_000_000, readMetadata: false, buildDisplayLevels: false);
+        try
+        {
+            Assert.Empty(noLevels.Decode.Levels);
+            var snapshot = ImageCodecService.CloneBitmapForDisplayLevels(noLevels.Decode.Bitmap);
+            try
+            {
+                var levels = ImageCodecService.BuildDisplayLevels(snapshot);
+                Assert.NotEmpty(levels);
+                foreach (var level in levels) level.Dispose();
+            }
+            finally { snapshot.Dispose(); }
+        }
+        finally { noLevels.Decode.DisposeAll(); }
+
         var animated = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "d-orbit.gif"));
         var animResult = await codec.DecodeFirstFrameWithInfoAsync(animated, 4_000_000, readMetadata: false);
         try
