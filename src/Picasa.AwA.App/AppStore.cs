@@ -810,10 +810,15 @@ public sealed class AppStore
         _folderFillCts = cts;
         int fillGen = _folderFillGen;
         var ct = cts.Token;
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
             try
             {
+                // Let the foreground target finish decoding first; directory enumeration on slow/network shares
+                // should not compete with the image the user is waiting to see.
+                while (Phase.Peek() == DocumentPhase.Loading && !ct.IsCancellationRequested)
+                    await Task.Delay(25, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) return;
                 EnumerateFolderBatched(folder, includeSubfolders, ct, batch => Post(() => MergeSiblingBatch(fillGen, batch, fullPath, cts, ct)));
                 if (!ct.IsCancellationRequested) Post(() => CompleteSingleFileFolderFill(fillGen, cts, ct));
             }
