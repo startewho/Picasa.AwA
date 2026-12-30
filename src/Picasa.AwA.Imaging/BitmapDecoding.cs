@@ -40,6 +40,9 @@ public sealed record BitmapDecodeResult(
     }
 }
 
+/// <summary>One-stop first-frame result: header/exif and the decoded bitmap come from a single decoder open.</summary>
+public sealed record DecodedFirstFrame(ImageHeader Header, ExifInfo Exif, BitmapDecodeResult Decode);
+
 public sealed partial class ImageCodecService
 {
     /// <summary>
@@ -57,36 +60,60 @@ public sealed partial class ImageCodecService
             if (frameIndex < 0) frameIndex = 0;
             if (frameIndex >= decoder.FrameCount) frameIndex = decoder.FrameCount - 1;
             var frame = decoder.GetFrame(frameIndex);
-            var info = frame.Info;
-            var swap = info.SwapsDimensions;
-            int sourceW = swap ? info.Height : info.Width;
-            int sourceH = swap ? info.Width : info.Height;
-            int sd = ChooseScale(info, maxPixels, targetEdge: 0);
-            var options = new DecodeOptions { ApplyOrientation = true, ScaleDenominator = sd };
-            var bmp = DecodeFrameToNewBitmap(frame, options, ct, out bool toneMapped);
-            try
-            {
-                if ((double)bmp.Width * bmp.Height > maxPixels * 1.05)
-                {
-                    int edge = (int)Math.Sqrt(maxPixels);
-                    var (tw, th) = PixelOps.FitWithin(bmp.Width, bmp.Height, edge);
-                    var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
-                    bmp.Dispose();
-                    bmp = shrunk;
-                }
-                bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
-                var levels = buildDisplayLevels ? BitmapPyramid.BuildLevels(bmp) : Array.Empty<Bitmap>();
-                return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? "HDR/浮点已色调映射到 SDR" : null)
-                {
-                    Levels = levels,
-                };
-            }
-            catch
-            {
-                bmp.Dispose();
-                throw;
-            }
+            return DecodeFrameToBitmapCore(frame, maxPixels, buildDisplayLevels, ct);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Opens the image once, builds its header (optionally reading EXIF/ICC metadata) and decodes frame 0.
+    /// Display pyramid levels are built for still/multi-page images but skipped for animations.
+    /// </summary>
+    public async Task<DecodedFirstFrame> DecodeFirstFrameWithInfoAsync(MediaItem item, long maxPixels, bool readMetadata, CancellationToken ct = default)
+    {
+        maxPixels = Math.Max(65_536, maxPixels);
+        return await Task.Run(async () =>
+        {
+            using var lease = await OpenLeaseAsync(item, ct).ConfigureAwait(false);
+            var decoder = lease.Decoder;
+            var frame = decoder.GetFrame(0);
+            var info = frame.Info;
+            var header = BuildHeader(item, decoder, frame, info, readMetadata, out var exif);
+            var decoded = DecodeFrameToBitmapCore(frame, maxPixels, header.FrameKind != FrameKind.Animation, ct);
+            return new DecodedFirstFrame(header, exif, decoded);
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static BitmapDecodeResult DecodeFrameToBitmapCore(ImageFrame frame, long maxPixels, bool buildDisplayLevels, CancellationToken ct)
+    {
+        var info = frame.Info;
+        var swap = info.SwapsDimensions;
+        int sourceW = swap ? info.Height : info.Width;
+        int sourceH = swap ? info.Width : info.Height;
+        int sd = ChooseScale(info, maxPixels, targetEdge: 0);
+        var options = new DecodeOptions { ApplyOrientation = true, ScaleDenominator = sd };
+        var bmp = DecodeFrameToNewBitmap(frame, options, ct, out bool toneMapped);
+        try
+        {
+            if ((double)bmp.Width * bmp.Height > maxPixels * 1.05)
+            {
+                int edge = (int)Math.Sqrt(maxPixels);
+                var (tw, th) = PixelOps.FitWithin(bmp.Width, bmp.Height, edge);
+                var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
+                bmp.Dispose();
+                bmp = shrunk;
+            }
+            bool downscaled = bmp.Width != sourceW || bmp.Height != sourceH;
+            var levels = buildDisplayLevels ? BitmapPyramid.BuildLevels(bmp) : Array.Empty<Bitmap>();
+            return new BitmapDecodeResult(bmp, sourceW, sourceH, bmp.Width, bmp.Height, downscaled, sd, toneMapped, toneMapped ? "HDR/浮点已色调映射到 SDR" : null)
+            {
+                Levels = levels,
+            };
+        }
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Decodes a thumbnail straight into a Bitmap, preferring embedded previews and direct scaled decode.</summary>

@@ -965,3 +965,10 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
   - 后台 `Task.Run` 完成目录枚举（继承“查看子文件夹”设置快照），确保目标文件在列表中（即使扩展名/属性被扫描过滤也补入），调用现有 `InspectAllAsync`，通过 `Post` 回到 UI 线程执行 `ApplySingleFileFolderEntries`；
   - 合并时先记录当前活动项的 ID/路径，再用当前 `Sort` 排序并更新 `Entries`，在查看器状态下把 `ActiveIndex`/`SelectedId` 映射到新索引，保持当前图片不重新加载；如果后台完成时已返回图库（`ActiveIndex=-1`）则只更新列表不强制进入查看器；`_folderFillGen` 不匹配或取消时丢弃过期结果。
 - 测试 `Opening_file_loads_siblings_and_opens_selected_image` 改为先等待目标标题显示，再等待同目录数量补齐为 2，覆盖渐进加载路径。
+
+### P1a 单会话首帧解码与元数据懒加载
+
+- `ImageCodecService` 新增 `DecodedFirstFrame` / `DecodeFirstFrameWithInfoAsync`：一次 `OpenLeaseAsync` 取得 decoder/frame 0，`BuildHeader`（`readMetadata:false`）与 `DecodeFrameToBitmapCore` 共用同一会话；`DecodeFrameToBitmapAsync` 抽出 `DecodeFrameToBitmapCore` 复用。动画由 header 的 `FrameKind` 自动跳过显示金字塔构建。
+- `AppStore.LoadActive` 改用 `DecodeFirstFrameWithInfoAsync(item, PreviewPixels, readMetadata:false)`，移除关键路径上的 `InspectAsync(readMetadata:true)`；`ActiveHeader`/`ActiveExif` 先设置基础值，解码完成后若 `InfoOpen` 为 true 则调用 `StartActiveMetadataLoad`。
+- 元数据懒加载：`_metaCts`/`_metadataItemId` 配合 `StopDocumentWork` 取消旧请求；`ToggleInfo` / `SetInfoOpen`（工具栏、快捷键 `I`、信息面板关闭按钮）在打开面板且当前 `DocumentPhase.Ready` 时按需后台 `InspectAsync(readMetadata:true)` 并更新 `ActiveHeader`（含 ICC 描述）与 `ActiveExif`。`EnterViewer` 的 `AutoOpenInfo` 会在首帧 Ready 时自动触发。
+- 新增 `ImagingTests.Decode_first_frame_returns_header_and_bitmap_in_one_open` 验证静态图头/位图一次返回、动画不构建金字塔。

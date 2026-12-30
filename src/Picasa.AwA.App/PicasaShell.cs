@@ -378,7 +378,7 @@ public sealed class PicasaShell : Component
                 break;
             case "i":
             case "I":
-                _store.InfoOpen.Value = !_store.InfoOpen.Peek();
+                _store.ToggleInfo();
                 e.PreventDefault();
                 break;
         }

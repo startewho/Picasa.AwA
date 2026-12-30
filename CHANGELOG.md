@@ -5,6 +5,7 @@
 ## v0.18 打开速度优化（P0–P2）
 
 - **P0 单文件先打开、后台补齐同目录**：`OpenSingleFileAsync` 立即以目标图片建立临时列表并进入查看器，目标图片不再等待整目录 `InspectAllAsync`；目录枚举与其他图片头信息检查转到后台任务，完成后按排序结果合并 `Entries`，并通过图片 ID/路径保持当前活动图片（目标图或用户当前项）选中，不重新解码当前图片。新增 `CancelFolderFill` 在切换内容/关闭时取消旧的后台补齐任务。
+- **P1a 目标图片一次打开 + 元数据懒加载**：新增 `ImageCodecService.DecodeFirstFrameWithInfoAsync`，在同一个 `ImageDecoder` 会话内完成头信息构建与首帧解码；`LoadActive` 不再先 `InspectAsync(readMetadata:true)` 再 `DecodeFrameToBitmapAsync` 两次打开文件。EXIF/ICC/XMP 元数据改为在信息面板打开时（或解码完成后信息面板已打开时）由 `StartActiveMetadataLoad` 后台解析并更新 `ActiveHeader`/`ActiveExif`；`ToggleInfo`/`SetInfoOpen` 统一触发该懒加载。
 
 ## v0.17 底部预览带滚轮切换图片
 

@@ -44,6 +44,35 @@ public sealed class ImagingTests
     }
 
     [Fact]
+    public async Task Decode_first_frame_returns_header_and_bitmap_in_one_open()
+    {
+        var codec = new ImageCodecService();
+        var still = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg"));
+        var stillResult = await codec.DecodeFirstFrameWithInfoAsync(still, 8_000_000, readMetadata: false);
+        try
+        {
+            Assert.Equal("jpeg", stillResult.Header.FormatId);
+            Assert.Equal(640, stillResult.Header.Width);
+            Assert.Equal(480, stillResult.Header.Height);
+            Assert.Equal(FrameKind.Still, stillResult.Header.FrameKind);
+            Assert.Equal(640, stillResult.Decode.Bitmap.Width);
+            Assert.True(stillResult.Decode.Levels.Count > 0);
+        }
+        finally { stillResult.Decode.DisposeAll(); }
+
+        var animated = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "d-orbit.gif"));
+        var animResult = await codec.DecodeFirstFrameWithInfoAsync(animated, 4_000_000, readMetadata: false);
+        try
+        {
+            Assert.Equal(FrameKind.Animation, animResult.Header.FrameKind);
+            Assert.Equal(4, animResult.Header.FrameCount);
+            Assert.Empty(animResult.Decode.Levels);
+            Assert.True(animResult.Decode.Bitmap.Width > 0);
+        }
+        finally { animResult.Decode.DisposeAll(); }
+    }
+
+    [Fact]
     public async Task Decode_frame_returns_bgra_premultiplied_pixels()
     {
         var codec = new ImageCodecService();

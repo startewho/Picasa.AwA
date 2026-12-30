@@ -118,7 +118,7 @@ internal sealed class InfoPanel : Component
                     Children =
                     [
                         new Text("图片信息") { Class = "info-title" },
-                        Ui.IconButton(ArcIcons.X, "关闭信息面板", _ => store.InfoOpen.Value = false, size: "17px", extraClass: "small"),
+                        Ui.IconButton(ArcIcons.X, "关闭信息面板", _ => store.SetInfoOpen(false), size: "17px", extraClass: "small"),
                     ],
                 },
                 new Div { Class = "info-scroll", Children = sections },

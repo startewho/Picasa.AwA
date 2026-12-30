@@ -31,6 +31,8 @@ public sealed class AppStore
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
     private CancellationTokenSource? _upgradeCts;
+    private CancellationTokenSource? _metaCts;
+    private string? _metadataItemId;
     private int _docGen;
     private int _animGen;
     private int _frameGen;
@@ -352,10 +354,13 @@ public sealed class AppStore
         try { _animCts?.Cancel(); } catch { }
         try { _frameCts?.Cancel(); } catch { }
         try { _upgradeCts?.Cancel(); } catch { }
+        try { _metaCts?.Cancel(); } catch { }
         _docCts?.Dispose(); _docCts = null;
         _animCts?.Dispose(); _animCts = null;
         _frameCts?.Dispose(); _frameCts = null;
         _upgradeCts?.Dispose(); _upgradeCts = null;
+        _metaCts?.Dispose(); _metaCts = null;
+        _metadataItemId = null;
         IsAnimationPlaying.Value = false;
     }
 
@@ -1319,6 +1324,55 @@ public sealed class AppStore
         if (item is not null) ToggleFavorite(item);
     }
 
+    public void ToggleInfo()
+    {
+        bool next = !InfoOpen.Peek();
+        InfoOpen.Value = next;
+        if (next) EnsureActiveMetadata();
+    }
+
+    public void SetInfoOpen(bool open)
+    {
+        if (InfoOpen.Peek() != open) InfoOpen.Value = open;
+        if (open) EnsureActiveMetadata();
+    }
+
+    /// <summary>EXIF/ICC/XMP parsing is off the image-open critical path; load it only when the info panel opens.</summary>
+    private void EnsureActiveMetadata()
+    {
+        if (Screen.Peek() != AppScreen.Viewer || Phase.Peek() != DocumentPhase.Ready) return;
+        var item = ActiveItem();
+        if (item is null) return;
+        StartActiveMetadataLoad(_docGen, item);
+    }
+
+    private void StartActiveMetadataLoad(int docGen, MediaItem item)
+    {
+        if (docGen != _docGen || _metadataItemId == item.Id) return;
+        _metadataItemId = item.Id;
+        try { _metaCts?.Cancel(); } catch { }
+        _metaCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _metaCts = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var scan = await _codec.InspectAsync(item, readMetadata: true, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || !scan.IsOk || scan.Header is null) return;
+                Post(() =>
+                {
+                    if (docGen != _docGen || ct.IsCancellationRequested) return;
+                    ActiveHeader.Value = scan.Header;
+                    ActiveExif.Value = scan.Exif;
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        }, ct);
+    }
+
     public MediaItem? ActiveItem()
     {
         var e = Entries.Peek();
@@ -1352,44 +1406,44 @@ public sealed class AppStore
 
         _ = Task.Run(async () =>
         {
-            BitmapDecodeResult? result = null;
+            DecodedFirstFrame? first = null;
             try
             {
-                var scan = await _codec.InspectAsync(item, readMetadata: true, ct).ConfigureAwait(false);
+                // One decoder open: build header + decode frame 0 together. EXIF/ICC metadata is deferred until
+                // the info panel is actually opened (or loaded in the background after the image is visible).
+                first = await _codec.DecodeFirstFrameWithInfoAsync(item, AppLimits.PreviewPixels, readMetadata: false, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (!scan.IsOk || scan.Header is null) throw new InvalidDataException(scan.Error ?? "无法读取图片信息");
-                var header = scan.Header;
-                // Start with a fit-oriented preview budget. Full 1:1 detail is loaded only if the user zooms in.
-                result = await _codec.DecodeFrameToBitmapAsync(item, 0, AppLimits.PreviewPixels, ct, buildDisplayLevels: header.FrameKind != FrameKind.Animation).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-                var decoded = result;
+                var frameResult = first;
+                first = null;
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested)
                     {
-                        decoded.DisposeAll();
+                        frameResult.Decode.DisposeAll();
                         return;
                     }
+                    var header = frameResult.Header;
+                    var decoded = frameResult.Decode;
                     ActiveHeader.Value = header;
-                    ActiveExif.Value = scan.Exif;
+                    ActiveExif.Value = frameResult.Exif;
                     FrameNote.Value = BuildDecodeNote(decoded, upgraded: false);
                     bool canUpgrade = CanUpgrade(decoded);
                     double fraction = decoded.SourceWidth > 0 ? (double)decoded.Width / decoded.SourceWidth : 1.0;
                     Stage.SetImage(decoded.Bitmap, decoded.Width, decoded.Height, placeholder: false, preserveView: false, ownsBitmap: true, canUpgradeDetail: canUpgrade, decodedFraction: fraction, levels: decoded.Levels);
-                    result = null;
                     Phase.Value = DocumentPhase.Ready;
                     CurrentFrameIndex.Value = 0;
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
+                    if (InfoOpen.Peek()) StartActiveMetadataLoad(gen, item);
                 });
             }
             catch (OperationCanceledException)
             {
-                result?.DisposeAll();
+                first?.Decode.DisposeAll();
             }
             catch (Exception ex)
             {
-                result?.DisposeAll();
+                first?.Decode.DisposeAll();
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested) return;
