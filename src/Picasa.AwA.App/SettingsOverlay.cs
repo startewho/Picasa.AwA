@@ -357,7 +357,7 @@ internal sealed class SettingsView : Component
 
     private Node BuildBrowsingSection(AppStore store)
     {
-        var card = new Card
+        var subfoldersCard = new Card
         {
             Class = "browse-setting-card",
             Children =
@@ -384,10 +384,64 @@ internal sealed class SettingsView : Component
                 },
             ],
         };
+
+        int currentMp = store.PreviewMaxMegapixels.Value;
+        var capValues = new List<int> { 0, 4, 8, 12, 16, 24 };
+        if (currentMp > 0 && !capValues.Contains(currentMp)) capValues.Add(currentMp);
+        capValues.Sort();
+        var capOptions = new List<SegmentedOption>();
+        foreach (int mp in capValues)
+        {
+            capOptions.Add(new SegmentedOption(
+                mp.ToString(CultureInfo.InvariantCulture),
+                mp == 0 ? "自动" : $"{mp} MP",
+                null!,
+                true));
+        }
+        var previewCard = new Card
+        {
+            Class = "browse-setting-card browse-preview-card",
+            Children =
+            [
+                new Div
+                {
+                    Class = "browse-preview-head",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "browse-setting-icon",
+                            Children = [new Icon(ArcIcons.Image) { Size = "18px" }],
+                        },
+                        new Div
+                        {
+                            Class = "browse-setting-main",
+                            Children =
+                            [
+                                new Text("预览分辨率上限") { Class = "browse-setting-title" },
+                                new Text($"首帧解码像素上限，自动为 {AppLimits.PreviewPixels / 1_000_000} MP") { Class = "browse-setting-desc" },
+                            ],
+                        },
+                    ],
+                },
+                new SegmentedControl
+                {
+                    Class = "settings-preview-cap",
+                    Options = capOptions,
+                    Value = currentMp.ToString(CultureInfo.InvariantCulture),
+                    OnValueChange = value =>
+                    {
+                        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int mp))
+                            store.SetPreviewMaxMegapixels(mp);
+                    },
+                    Size = ControlSize.Small,
+                },
+            ],
+        };
         return new Div
         {
             Class = "settings-section",
-            Children = [card],
+            Children = [subfoldersCard, previewCard],
         };
     }
 

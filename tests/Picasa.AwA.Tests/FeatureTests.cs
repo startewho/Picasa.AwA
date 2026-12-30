@@ -929,6 +929,48 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public void Preview_cap_is_configurable_and_persists()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "preview-cap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        Reactive.CurrentThreadDispatcher = null;
+        var store1 = new AppStore();
+        var store2 = new AppStore();
+        try
+        {
+            var paths = new TempSettingsAppPaths(Path.Combine(root, "appdata"));
+            store1.ConfigureStorage(paths);
+            Assert.Equal(0, store1.PreviewMaxMegapixels.Peek());
+            Assert.Equal(AppLimits.PreviewPixels, store1.EffectivePreviewPixels);
+            Assert.Equal(AppLimits.DisplayPixels, store1.EffectiveDisplayPixels);
+
+            store1.SetPreviewMaxMegapixels(12);
+            Assert.Equal(12, store1.PreviewMaxMegapixels.Peek());
+            Assert.Equal(12_000_000, store1.EffectivePreviewPixels);
+            Assert.Equal(Math.Max(AppLimits.DisplayPixels, 12_000_000), store1.EffectiveDisplayPixels);
+
+            store2.ConfigureStorage(paths);
+            Assert.Equal(12, store2.PreviewMaxMegapixels.Peek());
+            Assert.Equal(12_000_000, store2.EffectivePreviewPixels);
+            store2.SetPreviewMaxMegapixels(0);
+            Assert.Equal(AppLimits.PreviewPixels, store2.EffectivePreviewPixels);
+
+            var stage = new StageController();
+            Assert.Equal(2_000_000, stage.PreviewDecodeBudget(2_000_000));
+            Assert.Equal(1_500_000, stage.PreviewDecodeBudget(500_000));
+            Assert.Equal(2_800_000, stage.PreviewDecodeBudget(12_000_000));
+        }
+        finally
+        {
+            store1.Shutdown();
+            store2.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public async System.Threading.Tasks.Task Lazy_inspection_populates_visible_entry_on_demand()
     {
         var previousDispatcher = Reactive.CurrentThreadDispatcher;
@@ -1027,6 +1069,7 @@ public sealed class FeatureTests
             Assert.NotNull(navBrowsing);
             ClickAt(s, navBrowsing!.GetBoundingRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-subfolders-switch") is not null), "browsing section did not show subfolder switch");
+            Assert.NotNull(ByClass(s, "settings-preview-cap"));
             var toggle = ByClass(s, "settings-subfolders-switch")!;
             ClickAt(s, toggle.GetBoundingRect().Center);
             Assert.True(PumpUntil(s, () => store.IncludeSubfolders.Peek() == !initial), "subfolder switch did not toggle");

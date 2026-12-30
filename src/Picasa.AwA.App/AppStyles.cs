@@ -2258,6 +2258,24 @@ internal static class AppStyles
             color: var(--app-text-muted);
         }
 
+        .browse-preview-card {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 12px;
+        }
+
+        .browse-preview-head {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 13px;
+        }
+
+        .settings-preview-cap {
+            align-self: flex-start;
+            max-width: 100%;
+        }
+
         /* ---------- add/edit dialog ---------- */
 
         .settings-dialog-scrim {

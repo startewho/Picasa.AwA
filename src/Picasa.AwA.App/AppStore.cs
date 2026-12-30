@@ -82,6 +82,7 @@ public sealed class AppStore
     public State<bool> SettingsOpen { get; } = new(false);
     public State<bool> SettingsInSeparateWindow { get; } = new(false);
     public State<bool> IncludeSubfolders { get; } = new(false);
+    public State<int> PreviewMaxMegapixels { get; } = new(0);
     public State<IReadOnlyList<ExternalApp>> ExternalApps { get; } = new(Array.Empty<ExternalApp>());
     public State<IReadOnlyList<string>> AssociatedExtensions { get; } = new(Array.Empty<string>());
     public event Action? SettingsCloseRequested;
@@ -202,6 +203,11 @@ public sealed class AppStore
             else if (raw == "THEME\tdark") light = false;
             else if (raw == "SUBFOLDERS\t1" || raw == "SUBFOLDERS\ttrue") IncludeSubfolders.Value = true;
             else if (raw == "SUBFOLDERS\t0" || raw == "SUBFOLDERS\tfalse") IncludeSubfolders.Value = false;
+            else if (raw.StartsWith("PREVIEW_MAX_MP\t", StringComparison.Ordinal))
+            {
+                if (int.TryParse(raw["PREVIEW_MAX_MP\t".Length..], out int previewMp))
+                    PreviewMaxMegapixels.Value = previewMp <= 0 ? 0 : Math.Clamp(previewMp, 1, 64);
+            }
         }
         Favorites.Value = fav.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Recents.Value = rec.Distinct(StringComparer.OrdinalIgnoreCase).Take(120).ToArray();
@@ -218,6 +224,7 @@ public sealed class AppStore
             {
                 IsLightTheme.Peek() ? "THEME\tlight" : "THEME\tdark",
                 IncludeSubfolders.Peek() ? "SUBFOLDERS\t1" : "SUBFOLDERS\t0",
+                "PREVIEW_MAX_MP\t" + PreviewMaxMegapixels.Peek().ToString(System.Globalization.CultureInfo.InvariantCulture),
             };
             foreach (var p in Favorites.Peek()) lines.Add("FAV\t" + p);
             foreach (var p in Recents.Peek()) lines.Add("REC\t" + p);
@@ -994,6 +1001,25 @@ public sealed class AppStore
         }
     }
 
+    /// <summary>Effective initial preview pixel cap: 0 = automatic platform default, otherwise configured MP.</summary>
+    public long EffectivePreviewPixels => PreviewMaxMegapixels.Peek() > 0
+        ? PreviewMaxMegapixels.Peek() * 1_000_000L
+        : AppLimits.PreviewPixels;
+
+    /// <summary>Full-detail pixel budget; never lower than the configured preview cap.</summary>
+    public long EffectiveDisplayPixels => Math.Max(AppLimits.DisplayPixels, EffectivePreviewPixels);
+
+    public void SetPreviewMaxMegapixels(int megapixels)
+    {
+        int normalized = megapixels <= 0 ? 0 : Math.Clamp(megapixels, 1, 64);
+        if (PreviewMaxMegapixels.Peek() == normalized) return;
+        PreviewMaxMegapixels.Value = normalized;
+        SaveLists();
+        if (Screen.Peek() == AppScreen.Viewer && !IsSlideshowActive.Peek() &&
+            Phase.Peek() is DocumentPhase.Ready or DocumentPhase.Error && ActiveItem() is not null)
+            LoadActive();
+    }
+
     public void RefreshFileAssociations()
     {
         if (!FileAssociationBridge.IsSupported)
@@ -1538,7 +1564,7 @@ public sealed class AppStore
         // Do not flash a thumbnail placeholder here: while switching, StageController keeps the outgoing image on
         // screen until the new decode finishes; on first open the stage shows its loading state and then the fitted image.
         Stage.SetEmpty();
-        long previewBudget = Stage.PreviewDecodeBudget();
+        long previewBudget = Stage.PreviewDecodeBudget(EffectivePreviewPixels);
 
         _ = Task.Run(async () =>
         {
@@ -1638,14 +1664,14 @@ public sealed class AppStore
     }
 
     /// <summary>True when the source has more pixels than the decoded preview and fits the full-detail budget.</summary>
-    private static bool CanUpgrade(BitmapDecodeResult preview)
+    private bool CanUpgrade(BitmapDecodeResult preview)
     {
         long sourcePixels = (long)preview.SourceWidth * preview.SourceHeight;
         long decodedPixels = (long)preview.Width * preview.Height;
-        return preview.WasDownscaled && decodedPixels < sourcePixels && sourcePixels <= AppLimits.DisplayPixels;
+        return preview.WasDownscaled && decodedPixels < sourcePixels && sourcePixels <= EffectiveDisplayPixels;
     }
 
-    private static string BuildDecodeNote(BitmapDecodeResult result, bool upgraded)
+    private string BuildDecodeNote(BitmapDecodeResult result, bool upgraded)
     {
         var parts = new List<string>();
         if (result.WasDownscaled)
@@ -1684,7 +1710,8 @@ public sealed class AppStore
         BitmapDecodeResult? result = null;
         try
         {
-            result = await Task.Run(() => _codec.DecodeFrameToBitmapAsync(item, frame, AppLimits.DisplayPixels, ct), ct).ConfigureAwait(false);
+            long displayBudget = EffectiveDisplayPixels;
+            result = await Task.Run(() => _codec.DecodeFrameToBitmapAsync(item, frame, displayBudget, ct), ct).ConfigureAwait(false);
             var upgraded = result;
             result = null;
             Post(() =>
@@ -1815,6 +1842,7 @@ public sealed class AppStore
         int fgen = ++_frameGen;
         int docGen = _docGen;
         var item = ActiveEntryItem();
+        long previewBudget = EffectivePreviewPixels;
         SetPhase(DocumentPhase.Loading);
         DocumentError.Value = "";
         _ = Task.Run(async () =>
@@ -1822,7 +1850,7 @@ public sealed class AppStore
             BitmapDecodeResult? decoded = null;
             try
             {
-                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, AppLimits.PreviewPixels, ct, buildDisplayLevels: true).ConfigureAwait(false);
+                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, previewBudget, ct, buildDisplayLevels: true).ConfigureAwait(false);
                 var loaded = decoded;
                 Post(() =>
                 {
@@ -1919,12 +1947,13 @@ public sealed class AppStore
         }
 
         var target = item;
+        long displayBudget = EffectiveDisplayPixels;
         _ = Task.Run(async () =>
         {
             BitmapDecodeResult? decoded = null;
             try
             {
-                decoded = await _codec.DecodeFrameToBitmapAsync(target, 0, AppLimits.DisplayPixels, CancellationToken.None).ConfigureAwait(false);
+                decoded = await _codec.DecodeFrameToBitmapAsync(target, 0, displayBudget, CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {

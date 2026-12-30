@@ -1094,7 +1094,9 @@ public sealed class StageController
     /// Initial decode budget sized to the current stage viewport (device pixels × oversampling) instead of a
     /// fixed 8 MP / 3 MP budget; zooming later upgrades to DisplayPixels detail on demand.
     /// </summary>
-    public long PreviewDecodeBudget()
+    public long PreviewDecodeBudget() => PreviewDecodeBudget(AppLimits.PreviewPixels);
+
+    public long PreviewDecodeBudget(long maximumPixels)
     {
         double width = _hasViewport && _viewportWidth > 0 ? _viewportWidth : 1600;
         double height = _hasViewport && _viewportHeight > 0 ? _viewportHeight : 1000;
@@ -1102,7 +1104,7 @@ public sealed class StageController
         double physical = width * height * dpr * dpr * 1.75;
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
         long minimum = mobile ? 1_000_000 : 1_500_000;
-        long maximum = AppLimits.PreviewPixels;
+        long maximum = Math.Max(minimum, maximumPixels);
         return Math.Clamp((long)Math.Ceiling(physical), minimum, maximum);
     }
 

@@ -1005,3 +1005,12 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **解码修复**：`BitmapDecoding.DecodeFrameToBitmapCore` 使用 `ChooseScale(..., budgetOvershoot: 2.0)` 允许解码至多 2× 预算，再按精确像素预算比例用 `PixelOps.ResizeBitmap` 做面积平均重采样（用 `Math.Floor` 保证不超过预算），避免 2 的幂档位断崖；`DecodeFrameAsync` / 缩略图 / 动画保持原参数。新增 `Direct_bitmap_decode_uses_exact_area_resample_instead_of_coarse_power_of_two_drop` 断言 1.1 MP 预算下宽度 ≥1200 且不超过预算。
 - **金字塔与选层修复**：`BitmapPyramid.BuildLevels` 改为 `LevelDivisor = 1.4` 的密级金字塔（`PixelOps.ResizeBitmap` 面积平均缩小，最大 24 层），保证相邻层级宽度比 <1.414；`StageController.SelectDisplayBitmap` 在 base + levels 中选择宽度 `>= displayLogicalWidth × dpr` 的最小位图，若目标超过 base 宽度则返回 base；这样始终由高分辨率层向下双线性缩小，不会把半尺寸层放大，同时目标/位图比 < `sqrt(2)`，AwAUI `ImagePlan` 保持 level 0 不做额外半尺寸 mip。新增 `Display_pyramid_is_dense_and_stage_never_selects_an_upscaled_half_level` 验证层级间距与选层。首帧后台构建密级金字塔的快照机制不变，预览最大预算仍受 `PreviewPixels`（桌面 8 MP / 移动 6 MP）约束。
 - **预算调整**：`AppLimits.PreviewPixels` 移动/浏览器 3 MP → 6 MP，`DisplayPixels` 8 MP → 16 MP，使 12–12.5 MP 手机照片在高分屏适配模式和 100% 放大时可升级到完整细节；桌面仍为 8 MP / 24 MP。`README.md` 预算说明同步更新。
+
+---
+
+## 25. v0.20 预览分辨率上限可配置
+
+- **设置模型**：`AppStore.PreviewMaxMegapixels`（0=自动，否则 1–64 MP）持久化到 `lists.txt` `PREVIEW_MAX_MP\t<n>`；`EffectivePreviewPixels` 返回设置值或平台默认 `AppLimits.PreviewPixels`；`EffectiveDisplayPixels = Math.Max(AppLimits.DisplayPixels, EffectivePreviewPixels)`。`SetPreviewMaxMegapixels` 保存后在查看器 `Ready/Error` 且非幻灯片状态下调用 `LoadActive()` 立即按新预算重载当前图片。
+- **预算接入**：`StageController.PreviewDecodeBudget(long maximumPixels)` 替换固定上限；`LoadActive` 使用 `Stage.PreviewDecodeBudget(EffectivePreviewPixels)`；`ChangeFrame` 使用 `EffectivePreviewPixels`；`UpgradeResolutionAsync`、`CopyImageAsync` 使用 `EffectiveDisplayPixels`；`CanUpgrade` / `BuildDecodeNote` 改为实例方法基于 `EffectiveDisplayPixels` 判断可升级性。
+- **设置 UI**：`SettingsView.BuildBrowsingSection` 添加第二张 `Card`（`.browse-preview-card`）与 `SegmentedControl`（`settings-preview-cap`），选项为 `自动 / 4 MP / 8 MP / 12 MP / 16 MP / 24 MP`；若 `lists.txt` 中存在非预设值则动态加入当前值；副标题显示自动默认 MP。样式增加纵向布局 `.browse-preview-card` / `.browse-preview-head` / `.settings-preview-cap`。
+- **验证**：新增 `Preview_cap_is_configurable_and_persists`（默认 auto、12 MP 持久化、跨实例读取、切回 auto、`PreviewDecodeBudget` 2 MP 上限/1.5 MP 下限/12 MP 时视口默认 2.8 MP）；设置页测试断言 `settings-preview-cap` 存在。

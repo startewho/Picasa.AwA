@@ -2,6 +2,13 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.20 预览分辨率上限可配置
+
+- 设置窗口“浏览”分区新增 **预览分辨率上限** `SegmentedControl`：可选 `自动 / 4 MP / 8 MP / 12 MP / 16 MP / 24 MP`；自动为平台默认（桌面 8 MP、移动/浏览器 6 MP），也兼容 `lists.txt` 中自定义 `1–64` 的 `PREVIEW_MAX_MP` 值。
+- 设置持久化到 `lists.txt` 的 `PREVIEW_MAX_MP\t<n>`；`AppStore.EffectivePreviewPixels` 返回生效值，`EffectiveDisplayPixels = max(平台完整细节上限, 生效预览上限)`，保证配置的预览上限不会被完整细节上限截断。
+- `StageController.PreviewDecodeBudget(long maximumPixels)` 接受上限参数；`LoadActive`、多页 `ChangeFrame`、`UpgradeResolutionAsync`、`CopyImageAsync` 全部改为使用生效预算；查看器 Ready/Error 状态切换该设置时会立即按新预算重新解码当前图片。
+- 新增 `Preview_cap_is_configurable_and_persists` 验证默认自动、12 MP 持久化、跨实例读取及 `PreviewDecodeBudget` 上下限行为。
+
 ## v0.19 手机照片清晰度优化（解码与显示重采样）
 
 - **解码不再跨档降采样**：`DecodeFrameToBitmapAsync` / 首帧解码允许 `ChooseScale` 选择至多 2× 像素预算的 2 的幂缩放档位，再用 `PixelOps.ResizeBitmap` 高质量区域平均重采样到精确预算；例如 3000×2000 图片 1.1 MP 预算原先会直接落到 750×500，现在先解码 1500×1000 再缩到约 1284×856。
