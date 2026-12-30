@@ -7,7 +7,8 @@
 - **默认排序**：`AppStore.Sort` 默认由 `FolderSort.DateNewest` 改为 `FolderSort.Name`；打开文件夹、桌面双击/命令行单文件载入同目录或拖放文件夹后，图库网格、底部胶片带与查看器上一张/下一张统一按文件名升序排列；排序按钮仍可切换按日期（日期分组）、大小、格式。
 - **自然文件名比较**：新增 `NaturalFileNameComparer`（`Picasa.AwA.Core`）。Windows 下调用 `shlwapi.dll` 的 `StrCmpLogicalW`，与资源管理器默认逻辑排序完全一致（`photo2` 在 `photo10` 前、忽略大小写、前导零更多的名称在前）；Linux/Android/浏览器 WASM 使用纯托管回退（连续数字按数值比较、同值时长前导零在前、数字在字母前、忽略大小写），不引入平台依赖。
 - **次级排序**：`AppStore.SortEntries` 在按名称、大小、格式、日期的同值比较中统一使用自然文件名比较，再以完整路径自然排序作为稳定兜底；日期排序仍按修改时间倒序分组。
-- **测试与验证**：新增 `Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively` 与 `Default_library_order_matches_explorer_natural_file_name_order`，并更新幻灯片、胶片带、手势、打开文件与右键菜单等依赖旧日期默认顺序的测试断言；全量 70 个 xUnit 测试通过；Preview 生成样本目录默认按 `01…12` 顺序显示；桌面 NativeAOT `0.25.0` 冒烟与 Browser Release 构建/发布通过。
+- **单文件打开速度**：打开单个文件（包括位于目录中间的文件）时仍然先立即显示目标图片，目录遍历与兄弟文件补全在后台首帧解码完成后进行，不等待全部文件遍历；后台补全改为**已排序列表 + 新批次增量归并**（避免此前每个 64 项批次都对全量列表重新自然排序的 O(n²) 开销），同时把单文件兄弟补全的 UI 批次调大为 512 项 / 250ms，减少胶片带重置与界面重建造成的卡顿。2 万文件场景下后台排序归并耗时由约 7s 降至约 0.12s。
+- **测试与验证**：新增 `Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively`、`Default_library_order_matches_explorer_natural_file_name_order` 与 `Opening_middle_file_stays_selected_after_incremental_folder_fill`（600 个文件跨批次补全后仍选中中间打开的文件且顺序正确），并更新幻灯片、胶片带、手势、打开文件与右键菜单等依赖旧日期默认顺序的测试断言；全量 71 个 xUnit 测试通过；Preview 生成样本目录默认按 `01…12` 顺序显示；桌面 NativeAOT `0.25.1` 冒烟与 Browser Release 构建/发布通过。
 
 ## v0.24 提取二维码
 

@@ -842,12 +842,21 @@ public sealed class AppStore
 
     private const int FolderBatchSize = 64;
     private const int FolderBatchIntervalMs = 80;
+    // Sibling fill after opening a single file can be heavier than a normal folder scan: use fewer, larger UI updates.
+    private const int SiblingFillBatchSize = 512;
+    private const int SiblingFillIntervalMs = 250;
 
-    private static IReadOnlyList<MediaItem> EnumerateFolderBatched(string path, bool includeSubfolders, CancellationToken ct, Action<IReadOnlyList<MediaItem>>? onBatch)
+    private static IReadOnlyList<MediaItem> EnumerateFolderBatched(
+        string path,
+        bool includeSubfolders,
+        CancellationToken ct,
+        Action<IReadOnlyList<MediaItem>>? onBatch,
+        int batchSize = FolderBatchSize,
+        int batchIntervalMs = FolderBatchIntervalMs)
     {
         const int maxItems = 20000;
         var items = new List<MediaItem>();
-        var batch = new List<MediaItem>(FolderBatchSize);
+        var batch = new List<MediaItem>(batchSize);
         string folderName = Path.GetFileName(path);
         var pending = new Stack<string>();
         pending.Push(path);
@@ -880,7 +889,7 @@ public sealed class AppStore
                         var item = MediaItem.FromPath(file, folderName);
                         items.Add(item);
                         batch.Add(item);
-                        if (batch.Count >= FolderBatchSize || sinceFlush.ElapsedMilliseconds >= FolderBatchIntervalMs) Flush();
+                        if (batch.Count >= batchSize || sinceFlush.ElapsedMilliseconds >= batchIntervalMs) Flush();
                     }
                     catch { }
                 }
@@ -967,27 +976,62 @@ public sealed class AppStore
 
     private static IReadOnlyList<MediaEntry> SortEntries(IReadOnlyList<MediaEntry> entries, FolderSort sort)
     {
+        if (entries.Count <= 1) return entries;
+        var copy = new MediaEntry[entries.Count];
+        for (int i = 0; i < copy.Length; i++) copy[i] = entries[i];
+        Array.Sort(copy, new EntrySortComparer(sort));
+        return copy;
+    }
+
+    private static int CompareEntries(MediaEntry left, MediaEntry right, FolderSort sort)
+    {
         var names = NaturalFileNameComparer.Instance;
-        IEnumerable<MediaEntry> q = sort switch
+        int result;
+        switch (sort)
         {
-            FolderSort.Name => entries
-                .OrderBy(e => e.Item.Name, names)
-                .ThenBy(e => e.Item.Location, names)
-                .ThenBy(e => e.Item.Id, StringComparer.OrdinalIgnoreCase),
-            FolderSort.SizeLargest => entries
-                .OrderByDescending(e => e.Item.SizeBytes)
-                .ThenBy(e => e.Item.Name, names)
-                .ThenBy(e => e.Item.Location, names),
-            FolderSort.Type => entries
-                .OrderBy(e => e.Item.Extension, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(e => e.Item.Name, names)
-                .ThenBy(e => e.Item.Location, names),
-            _ => entries
-                .OrderByDescending(e => e.Item.ModifiedUtc)
-                .ThenBy(e => e.Item.Name, names)
-                .ThenBy(e => e.Item.Location, names),
-        };
-        return q.ToArray();
+            case FolderSort.SizeLargest:
+                result = right.Item.SizeBytes.CompareTo(left.Item.SizeBytes);
+                if (result != 0) return result;
+                break;
+            case FolderSort.Type:
+                result = StringComparer.OrdinalIgnoreCase.Compare(left.Item.Extension, right.Item.Extension);
+                if (result != 0) return result;
+                break;
+            case FolderSort.DateNewest:
+                result = right.Item.ModifiedUtc.CompareTo(left.Item.ModifiedUtc);
+                if (result != 0) return result;
+                break;
+        }
+        result = names.Compare(left.Item.Name, right.Item.Name);
+        if (result != 0) return result;
+        result = names.Compare(left.Item.Location, right.Item.Location);
+        if (result != 0) return result;
+        return StringComparer.OrdinalIgnoreCase.Compare(left.Item.Id, right.Item.Id);
+    }
+
+    private sealed class EntrySortComparer(FolderSort sort) : IComparer<MediaEntry>
+    {
+        public int Compare(MediaEntry? x, MediaEntry? y)
+        {
+            if (ReferenceEquals(x, y)) return 0;
+            if (x is null) return -1;
+            if (y is null) return 1;
+            return CompareEntries(x, y, sort);
+        }
+    }
+
+    /// <summary>Merges newly discovered sibling entries into an already sorted list without re-sorting existing items.</summary>
+    private static MediaEntry[] MergeSortedEntries(MediaEntry[] existing, IReadOnlyList<MediaEntry> incoming, FolderSort sort)
+    {
+        var merged = new MediaEntry[existing.Length + incoming.Count];
+        int i = 0, j = 0, k = 0;
+        while (i < existing.Length && j < incoming.Count)
+        {
+            merged[k++] = CompareEntries(existing[i], incoming[j], sort) <= 0 ? existing[i++] : incoming[j++];
+        }
+        while (i < existing.Length) merged[k++] = existing[i++];
+        while (j < incoming.Count) merged[k++] = incoming[j++];
+        return merged;
     }
 
     private static bool IsDesktopHost() => OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
@@ -1048,7 +1092,11 @@ public sealed class AppStore
                 while (Phase.Peek() == DocumentPhase.Loading && !ct.IsCancellationRequested)
                     await Task.Delay(25, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested) return;
-                EnumerateFolderBatched(folder, includeSubfolders, ct, batch => Post(() => MergeSiblingBatch(fillGen, batch, fullPath, cts, ct)));
+                // Larger batches for background sibling fill keep per-update UI/filmstrip churn low while still
+                // making neighbors available while the folder scan is still running.
+                EnumerateFolderBatched(folder, includeSubfolders, ct,
+                    batch => Post(() => MergeSiblingBatch(fillGen, batch, fullPath, cts, ct)),
+                    SiblingFillBatchSize, SiblingFillIntervalMs);
                 if (!ct.IsCancellationRequested) Post(() => CompleteSingleFileFolderFill(fillGen, cts, ct));
             }
             catch (OperationCanceledException) { }
@@ -1061,25 +1109,35 @@ public sealed class AppStore
         if (gen != _folderFillGen || ct.IsCancellationRequested) return;
         if (batch.Count == 0) return;
         var current = Entries.Peek();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in current) seen.Add(entry.Item.Id);
-        var combined = new List<MediaEntry>(current.Count + batch.Count);
-        combined.AddRange(current);
-        foreach (var item in batch)
-        {
-            if (!seen.Add(item.Id)) continue;
-            combined.Add(MediaEntry.Pending(item));
-        }
-        if (combined.Count == current.Count) return;
         string? activeId = ActiveItem()?.Id;
         string? activePath = ActiveItem()?.FilePath;
-        var sorted = SortEntries(combined, Sort.Peek());
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < current.Count; i++) seen.Add(current[i].Item.Id);
+        var incoming = new List<MediaEntry>(batch.Count);
+        foreach (var item in batch)
+        {
+            if (seen.Add(item.Id)) incoming.Add(MediaEntry.Pending(item));
+        }
+        if (incoming.Count == 0) return;
+        var sort = Sort.Peek();
+        var sortedIncoming = SortEntries(incoming, sort);
+        MediaEntry[] existing;
+        if (current is MediaEntry[] array)
+        {
+            existing = array;
+        }
+        else
+        {
+            existing = new MediaEntry[current.Count];
+            for (int i = 0; i < existing.Length; i++) existing[i] = current[i];
+        }
+        var sorted = MergeSortedEntries(existing, sortedIncoming, sort);
         Entries.Value = sorted;
         int activeIndex = -1;
         if (!string.IsNullOrEmpty(activePath)) activeIndex = IndexOfFilePath(sorted, activePath!);
         if (activeIndex < 0 && !string.IsNullOrEmpty(activeId))
         {
-            for (int i = 0; i < sorted.Count; i++)
+            for (int i = 0; i < sorted.Length; i++)
                 if (string.Equals(sorted[i].Item.Id, activeId, StringComparison.Ordinal)) { activeIndex = i; break; }
         }
         if (activeIndex < 0 && (activeId is not null || activePath is not null))

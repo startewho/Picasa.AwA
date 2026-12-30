@@ -1289,6 +1289,56 @@ public sealed class FeatureTests
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task Opening_middle_file_stays_selected_after_incremental_folder_fill()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "picasa-awa-tests", "open-middle-" + Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(root, "album");
+        Directory.CreateDirectory(dir);
+        string source = Path.Combine(TestFiles.SampleDirectory, "a-gradient.png");
+        for (int i = 1; i <= 600; i++)
+            File.Copy(source, Path.Combine(dir, $"frame{i:0000}.png"));
+        string target = Path.Combine(dir, "frame0300.png");
+
+        var previousDispatcher = Reactive.CurrentThreadDispatcher;
+        var previousForceTheme = PicasaApplication.ForceLightTheme;
+        int previousAutoOpen = PicasaApplication.AutoOpenIndex;
+        Reactive.CurrentThreadDispatcher = null;
+        PicasaApplication.ForceLightTheme = null;
+        PicasaApplication.AutoOpenIndex = -1;
+        var store = new AppStore();
+        try
+        {
+            store.ConfigureStorage(new TempSettingsAppPaths(Path.Combine(root, "appdata")));
+            await store.OpenSingleFileAsync(target);
+            Assert.True(store.Entries.Peek().Count == 1 && store.ActiveItem()?.FilePath == target,
+                "opening a single file should show the requested image before scanning siblings");
+            Assert.Equal(AppScreen.Viewer, store.Screen.Peek());
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 15000)
+            {
+                store.DrainPosted();
+                if (store.Entries.Peek().Count == 600 && store.Phase.Peek() == DocumentPhase.Ready) break;
+                await System.Threading.Tasks.Task.Delay(10);
+            }
+            Assert.Equal(600, store.Entries.Peek().Count);
+            Assert.Equal(AppScreen.Viewer, store.Screen.Peek());
+            Assert.Equal(299, store.ActiveIndex.Peek());
+            Assert.Equal(target, store.ActiveItem()?.FilePath);
+            Assert.Equal("frame0001.png", store.Entries.Peek()[0].Item.Name);
+            Assert.Equal("frame0300.png", store.Entries.Peek()[299].Item.Name);
+            Assert.Equal("frame0600.png", store.Entries.Peek()[599].Item.Name);
+        }
+        finally
+        {
+            store.Shutdown();
+            Reactive.CurrentThreadDispatcher = previousDispatcher;
+            PicasaApplication.ForceLightTheme = previousForceTheme;
+            PicasaApplication.AutoOpenIndex = previousAutoOpen;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void Settings_page_toggles_subfolder_browsing()
     {
         PicasaApplication.StartupArgument = TestFiles.SampleDirectory;
