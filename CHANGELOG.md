@@ -2,6 +2,12 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.26 更新 AwAUI / AwA.Arc 到 0.4.0
+
+- **依赖更新**：`Directory.Build.props` 将 `AwAuiVersion` 由 `0.3.32` 更新至最新稳定版 `0.4.0`，`ArcVersion` 由 `0.3.11` 更新至 `0.4.0`；覆盖 `AwAUI`、`AwAUI.Imaging`、`AwAUI.Graphics`、`AwAUI.Localization`、`AwAUI.Localization.Json`、`AwAUI.Headless`、`AwAUI.Desktop.App`、`AwAUI.Browser.App`、`AwAUI.Android.App`、`AwAUI.DevTools` 与 `AwAUI.Arc` 全套依赖；`Sdcb.SimdCodecs 2.1.0`、`ZXing.Net 0.16.11` 保持不变。
+- **兼容适配**：AwAUI 0.4.0 移除了旧的元素测量扩展 `GetBoundingRect()`，测试代码中 28 处旧调用统一迁移为 `Element.GetBoundingClientRect()`（与主程序现有用法一致）；产品源码无需修改，桌面/WASM/Android 共用组件全部直接兼容 0.4.0。
+- **验证**：全量 71 个 xUnit 测试通过；Preview 截图生成诊断错误为 0；Windows NativeAOT `0.26.0` 发布与冒烟通过；Browser Release 发布与 WASM 打包通过；Android `net11.0-android` Release 构建通过。
+
 ## v0.25 默认文件名顺序与资源管理器一致
 
 - **默认排序**：`AppStore.Sort` 默认由 `FolderSort.DateNewest` 改为 `FolderSort.Name`；打开文件夹、桌面双击/命令行单文件载入同目录或拖放文件夹后，图库网格、底部胶片带与查看器上一张/下一张统一按文件名升序排列；排序按钮仍可切换按日期（日期分组）、大小、格式。

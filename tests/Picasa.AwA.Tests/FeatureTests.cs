@@ -444,7 +444,7 @@ public sealed class FeatureTests
         Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
         var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
         Assert.NotNull(tile);
-        ClickAt(s, tile!.GetBoundingRect().Center);
+        ClickAt(s, tile!.GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-surface") is not null && ByClass(s, "file-title")?.TextContent == "b-photo.jpg", 12000), "single click did not open viewer");
         Assert.True(PumpUntil(s, () => ByClass(s, "stage-loading") is null, 12000));
 
@@ -510,7 +510,7 @@ public sealed class FeatureTests
             var store = StoreOf(s);
             var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
             Assert.NotNull(settingsBtn);
-            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            ClickAt(s, settingsBtn!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null && ByClass(s, "assoc-row") is not null), "settings page did not open");
             Assert.NotNull(ByClass(s, "settings-nav"));
             Assert.NotNull(ByClass(s, "settings-filter"));
@@ -519,7 +519,7 @@ public sealed class FeatureTests
             Assert.NotNull(pngRow);
             var pngSwitch = DescendantByClass(pngRow!, "assoc-switch");
             Assert.NotNull(pngSwitch);
-            ClickAt(s, pngSwitch!.GetBoundingRect().Center);
+            ClickAt(s, pngSwitch!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => fake.Contains("png") && fake.Contains("apng") && store.IsExtensionAssociated("png")), "png format switch did not associate");
             var pngAfter = All(s, e => e.HasClass("assoc-row") && e.GetAttribute("data-format") == "png").FirstOrDefault();
             Assert.NotNull(pngAfter);
@@ -527,25 +527,25 @@ public sealed class FeatureTests
 
             var associateAll = ByClass(s, "settings-action-assoc-all");
             Assert.NotNull(associateAll);
-            ClickAt(s, associateAll!.GetBoundingRect().Center);
+            ClickAt(s, associateAll!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => fake.Count == FormatCatalog.AllExtensions.Count && store.AssociatedExtensions.Peek().Count == FormatCatalog.AllExtensions.Count), "associate all failed");
             var clearAll = ByClass(s, "settings-action-assoc-clear");
             Assert.NotNull(clearAll);
-            ClickAt(s, clearAll!.GetBoundingRect().Center);
+            ClickAt(s, clearAll!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => fake.Count == 0 && store.AssociatedExtensions.Peek().Count == 0), "clear associations failed");
 
             var defaults = ByClass(s, "settings-action-default-apps");
             Assert.NotNull(defaults);
-            ClickAt(s, defaults!.GetBoundingRect().Center);
+            ClickAt(s, defaults!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => defaultsOpened), "default apps button did not invoke the bridge");
 
             var navExternal = ByClass(s, "settings-nav-external");
             Assert.NotNull(navExternal);
-            ClickAt(s, navExternal!.GetBoundingRect().Center);
+            ClickAt(s, navExternal!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-action-add-app") is not null), "left navigation did not switch to the external apps section");
             var navAssoc = ByClass(s, "settings-nav-associations");
             Assert.NotNull(navAssoc);
-            ClickAt(s, navAssoc!.GetBoundingRect().Center);
+            ClickAt(s, navAssoc!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "assoc-row") is not null), "left navigation did not switch back to file associations");
 
             s.Window.TypeKey(PhysicalKey.Escape);
@@ -584,15 +584,15 @@ public sealed class FeatureTests
             Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
             var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
             Assert.NotNull(settingsBtn);
-            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            ClickAt(s, settingsBtn!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings page did not open");
             var navExternal = ByClass(s, "settings-nav-external");
             Assert.NotNull(navExternal);
-            ClickAt(s, navExternal!.GetBoundingRect().Center);
+            ClickAt(s, navExternal!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-action-add-app") is not null), "external apps section did not open from navigation");
             var addOpen = ByClass(s, "settings-action-add-app");
             Assert.NotNull(addOpen);
-            ClickAt(s, addOpen!.GetBoundingRect().Center);
+            ClickAt(s, addOpen!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-name-input") is not null), "add program dialog did not open");
 
             var nameInput = InputByClass(s, "settings-name-input");
@@ -601,37 +601,37 @@ public sealed class FeatureTests
             Assert.NotNull(nameInput);
             Assert.NotNull(pathInput);
             Assert.NotNull(argsInput);
-            ClickAt(s, nameInput!.GetBoundingRect().Center);
+            ClickAt(s, nameInput!.GetBoundingClientRect().Center);
             s.Root.Input.DispatchTextInput("TestViewer");
             Pump(s, 2);
-            ClickAt(s, pathInput!.GetBoundingRect().Center);
+            ClickAt(s, pathInput!.GetBoundingClientRect().Center);
             s.Root.Input.DispatchTextInput("notepad.exe");
             Pump(s, 2);
-            ClickAt(s, argsInput!.GetBoundingRect().Center);
+            ClickAt(s, argsInput!.GetBoundingClientRect().Center);
             s.Root.Input.DispatchTextInput("--open {file}");
             Pump(s, 2);
             var saveBtn = ByClass(s, "settings-action-save-app");
             Assert.NotNull(saveBtn);
-            ClickAt(s, saveBtn!.GetBoundingRect().Center);
+            ClickAt(s, saveBtn!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Any(a => a.Name == "TestViewer" && a.ExecutablePath == "notepad.exe" && a.Arguments == "--open {file}")), "external app was not added from the settings form: " + store.ToastText.Value);
             Assert.True(store.AddExternalApp("Second", "mspaint.exe", ""));
             Assert.True(PumpUntil(s, () => store.ExternalApps.Peek().Count == initialApps.Length + 2 && All(s, e => e.HasClass("app-card")).Count() >= initialApps.Length + 2), "second external app missing from list");
 
             var closeBtn = ByClass(s, "settings-back-btn");
             Assert.NotNull(closeBtn);
-            ClickAt(s, closeBtn!.GetBoundingRect().Center);
+            ClickAt(s, closeBtn!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is null), "settings did not close");
 
             var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
             Assert.NotNull(tile);
-            ClickAt(s, tile!.GetBoundingRect().Center, PointerButtons.Right);
+            ClickAt(s, tile!.GetBoundingClientRect().Center, PointerButtons.Right);
             Assert.True(PumpUntil(s, () => ByClass(s, "context-menu") is not null), "context menu did not open");
             var menu = ByClass(s, "context-menu")!;
             Assert.Contains("用 TestViewer 打开", menu.TextContent);
             Assert.Contains("用 Second 打开", menu.TextContent);
             var entry = All(s, e => e.HasClass("ctx-item") && e.TextContent.Contains("用 TestViewer 打开")).FirstOrDefault();
             Assert.NotNull(entry);
-            ClickAt(s, entry!.GetBoundingRect().Center);
+            ClickAt(s, entry!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => launchedApp is { Name: "TestViewer" } && launchedFile == Path.Combine(TestFiles.SampleDirectory, "b-photo.jpg")), "configured external app was not launched with the image path");
             Assert.Null(ByClass(s, "context-menu"));
             Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
@@ -731,7 +731,7 @@ public sealed class FeatureTests
         var store = StoreOf(s);
         var stage = store.Stage;
         Assert.True(PumpUntil(s, () => !stage.IsTransitionActive, 5000));
-        var rect = ByClass(s, "stage-surface")!.GetBoundingRect();
+        var rect = ByClass(s, "stage-surface")!.GetBoundingClientRect();
         // Click well above the center arrow button: the whole vertical side strip must navigate.
         ClickAt(s, new Point(rect.Left + 20f, rect.Top + 60f));
         Assert.True(PumpUntil(s, () => ByClass(s, "file-title")?.TextContent == "a-gradient.png", 12000), "left side zone did not open previous image: " + ByClass(s, "file-title")?.TextContent);
@@ -1134,7 +1134,7 @@ public sealed class FeatureTests
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings did not open");
             var navGeneral = ByClass(s, "settings-nav-general");
             Assert.NotNull(navGeneral);
-            ClickAt(s, navGeneral!.GetBoundingRect().Center);
+            ClickAt(s, navGeneral!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-language") is not null && s.Root.RootElement.TextContent.Contains("Display language")), "language control did not render in English");
             store.SetLanguage(AppLocalization.Chinese);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-language") is not null && s.Root.RootElement.TextContent.Contains("界面语言")), "language control did not update back to Chinese");
@@ -1352,15 +1352,15 @@ public sealed class FeatureTests
             Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
             var settingsBtn = All(s, e => e.HasClass("icon-btn") && e.GetAttribute("data-label") == "设置").FirstOrDefault();
             Assert.NotNull(settingsBtn);
-            ClickAt(s, settingsBtn!.GetBoundingRect().Center);
+            ClickAt(s, settingsBtn!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-overlay") is not null), "settings page did not open");
             var navBrowsing = ByClass(s, "settings-nav-browsing");
             Assert.NotNull(navBrowsing);
-            ClickAt(s, navBrowsing!.GetBoundingRect().Center);
+            ClickAt(s, navBrowsing!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "settings-subfolders-switch") is not null), "browsing section did not show subfolder switch");
             Assert.NotNull(ByClass(s, "settings-preview-cap"));
             var toggle = ByClass(s, "settings-subfolders-switch")!;
-            ClickAt(s, toggle.GetBoundingRect().Center);
+            ClickAt(s, toggle.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => store.IncludeSubfolders.Peek() == !initial), "subfolder switch did not toggle");
         }
         finally
@@ -1387,7 +1387,7 @@ public sealed class FeatureTests
             var store = StoreOf(s);
             var button = ByClass(s, "extract-qr-btn");
             Assert.NotNull(button);
-            ClickAt(s, button!.GetBoundingRect().Center);
+            ClickAt(s, button!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => ByClass(s, "qr-dialog") is not null, 4000), "QR dialog did not open");
             Assert.True(PumpUntil(s, () => store.QrExtraction.Peek()?.Phase == QrExtractionPhase.Found, 12000),
                 "QR extraction did not finish: " + store.QrExtraction.Peek()?.Phase + " " + store.QrExtraction.Peek()?.Error);
@@ -1396,7 +1396,7 @@ public sealed class FeatureTests
             Assert.NotNull(ByClass(s, "qr-open-btn"));
             var copy = ByClass(s, "qr-copy-btn");
             Assert.NotNull(copy);
-            ClickAt(s, copy!.GetBoundingRect().Center);
+            ClickAt(s, copy!.GetBoundingClientRect().Center);
             Assert.True(PumpUntil(s, () => s.Platform.HeadlessClipboard.Text == payload, 4000),
                 "QR payload was not copied: " + s.Platform.HeadlessClipboard.Text);
             s.Window.TypeKey(PhysicalKey.Escape);
@@ -1422,18 +1422,18 @@ public sealed class FeatureTests
         Assert.True(PumpUntil(s, () => s.Root.RootElement.TextContent.Contains("b-photo.jpg")));
         var tile = All(s, e => e.HasClass("tile") && e.TextContent.Contains("b-photo.jpg")).FirstOrDefault();
         Assert.NotNull(tile);
-        ClickAt(s, tile!.GetBoundingRect().Center, PointerButtons.Right);
+        ClickAt(s, tile!.GetBoundingClientRect().Center, PointerButtons.Right);
         Assert.True(PumpUntil(s, () => ByClass(s, "context-menu") is not null), "context menu did not open");
         var entry = All(s, e => e.HasClass("ctx-item") && e.GetAttribute("data-action") == "extract-qr").FirstOrDefault();
         Assert.NotNull(entry);
-        ClickAt(s, entry!.GetBoundingRect().Center);
+        ClickAt(s, entry!.GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => ByClass(s, "qr-empty") is not null, 12000),
             "empty QR state did not appear: " + store.QrExtraction.Peek()?.Phase);
         Assert.Equal(QrExtractionPhase.NotFound, store.QrExtraction.Peek()!.Phase);
         Assert.Null(ByClass(s, "context-menu"));
         var close = ByClass(s, "qr-close-btn");
         Assert.NotNull(close);
-        ClickAt(s, close!.GetBoundingRect().Center);
+        ClickAt(s, close!.GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => ByClass(s, "qr-dialog") is null), "QR dialog did not close");
 
         // Ctrl+Shift+Q is the keyboard entry point for the selected/active image.

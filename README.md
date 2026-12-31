@@ -167,7 +167,7 @@ tools/ci/                 平台打包脚本（PowerShell + package-linux.sh）
 tools/browser-smoke.mjs   浏览器冒烟脚本
 ```
 
-版本基线：AwAUI `0.3.32`（含 `AwAUI.Localization` / `AwAUI.Localization.Json`）、AwA.Arc `0.3.11`、Sdcb.SimdCodecs `2.1.0`、.NET SDK `11.0.101`。
+版本基线：AwAUI `0.4.0`（含 `AwAUI.Localization` / `AwAUI.Localization.Json`）、AwA.Arc `0.4.0`、Sdcb.SimdCodecs `2.1.0`、ZXing.Net `0.16.11`、.NET SDK `11.0.101`。
 
 ## 文档
 

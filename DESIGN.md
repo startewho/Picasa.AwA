@@ -245,16 +245,18 @@ Picasa.AwA.slnx
 
 ## 2. 技术基线（调研结论）
 
-当前 NuGet 基线（v0.22 更新）：
+当前 NuGet 基线（v0.26 更新）：
 
 | 依赖 | 版本 | 用途与说明 |
 |---|---|---|
-| `AwAUI.Desktop.App` | 0.3.32 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
-| `AwAUI` / `AwAUI.Imaging` / `AwAUI.Localization` / `AwAUI.Localization.Json` | 0.3.32 | 核心运行时、图像基础、官方本地化与 JSON 译文解析 |
-| `AwAUI.Arc` | 0.3.11 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；已与 AwAUI 0.3.32 组合验证 |
+| `AwAUI.Desktop.App` | 0.4.0 | 桌面入口、Fluent 基础、AwAUI 运行时；共享 UI 不引用它 |
+| `AwAUI` / `AwAUI.Imaging` / `AwAUI.Localization` / `AwAUI.Localization.Json` | 0.4.0 | 核心运行时、图像基础、官方本地化与 JSON 译文解析 |
+| `AwAUI.Browser.App` / `AwAUI.Android.App` | 0.4.0 | 浏览器 WASM / Android NativeAOT 宿主 |
+| `AwAUI.Arc` | 0.4.0 | Arc 控件、主题、Tailwind 工具类、弹簧/手势物理；已与 AwAUI 0.4.0 组合验证 |
 | `Sdcb.SimdCodecs` | 2.1.0 | 内建解码门面；纯托管、SIMD、NativeAOT 兼容 |
 | `Sdcb.SimdCodecs.Heif` | 2.1.0（可选） | HEIC 解码，需显式注册；HEVC 专利需产品侧决策 |
-| `AwAUI.DevTools` | 0.3.32（仅 Debug） | 性能与重建诊断 |
+| `ZXing.Net` | 0.16.11 | 纯托管二维码识别 |
+| `AwAUI.DevTools` | 0.4.0（仅 Debug） | 性能与重建诊断 |
 
 ### 2.1 必须尊重的 AwAUI / Arc 事实
 
@@ -1076,3 +1078,11 @@ UI 不直接打开 `ImageDecoder` 或读写文件；Imaging 不引用 UI。平�
 - **次级排序**：`AppStore.SortEntries` 用 `Array.Sort` + `EntrySortComparer` 实现，对 `Name` 按 `Item.Name` 自然顺序、`Item.Location` 自然顺序、`Item.Id` OrdinalIgnoreCase 兜底；`SizeLargest` / `Type` / `DateNewest` 的同值次级排序也改用自然文件名比较，保证不同排序模式下同尺寸/同格式/同日期文件的顺序稳定且符合资源管理器习惯。`CompareEntries` / `EntrySortComparer` 统一各排序模式的比较语义，供完整排序与增量归并共用。
 - **打开中间文件不等待全目录遍历**：`OpenSingleFileAsync` 先设置 `Entries = [target]` 并 `EnterViewer(0)` 启动目标图解码，后台补全任务在 `Phase != Loading` 后才开始 `EnumerateFolderBatched`，所以目标图片的首帧解码不被目录遍历阻塞。发现旧实现每个 64 项批次在 UI 线程调用 `SortEntries(combined)` 对全部已发现文件重新排序（2 万文件约 312 次全量排序，自然比较下约 7s），且每批次都触发 `Filmstrip.ResetForEntries` 清空缩略图缓存。现改为：`MergeSiblingBatch` 对已有 `MediaEntry[]` 只排序新批次（`SortEntries`）并用 `MergeSortedEntries` 做 O(n + b) 二路归并；`EnumerateFolderBatched` 增加可选 `batchSize` / `batchIntervalMs` 参数，普通目录扫描仍为 64 项 / 80ms，单文件兄弟补全使用 `SiblingFillBatchSize=512` / `SiblingFillIntervalMs=250`，减少 8 倍 UI 更新和胶片带重置；合并后仍重新映射 `ActiveIndex`/`SelectedId` 以保持中间打开的目标文件选中。新增测试模拟 600 个文件跨 512 批次阈值验证目标始终选中、顺序正确。
 - **验证**：Core 新增 `Natural_file_name_comparer_sorts_numbers_numerically_and_case_insensitively`（`photo1 < photo02 < photo2 < PHOTO3 < photo10`、`IMG_2.JPG < img_10.jpg`、大小写相同返回 0）；Feature 新增 `Default_library_order_matches_explorer_natural_file_name_order`（临时目录 `photo10/photo2/photo1/photo3/photo02` → `photo1, photo02, photo2, photo3, photo10`，并断言默认 `FolderSort.Name` 与中文标签“按名称”）与 `Opening_middle_file_stays_selected_after_incremental_folder_fill`；更新受默认顺序影响的图库子栏/幻灯片/侧栏手势/胶片带/动画/打开文件等测试；全量 71 个 xUnit 测试通过。Preview 生成样本目录默认按 `01-sunset` … `12-pages` 展示；桌面 NativeAOT `0.25.1` 冒烟与 Browser Release 构建/发布通过。
+
+---
+
+## 31. v0.26 更新 AwAUI / AwA.Arc 到 0.4.0
+
+- **版本基线**：`Directory.Build.props` 中 `AwAuiVersion=0.4.0`、`ArcVersion=0.4.0`（均从 0.3.32 / 0.3.11 升级，NuGet 当前最新稳定版）。所有 `AwAUI.*` 引用均通过 `$(AwAuiVersion)` 统一升级，`AwAUI.Arc` 通过 `$(ArcVersion)` 升级；`SimdCodecsVersion=2.1.0`、`ZXingNetVersion=0.16.11` 保持当前最新。项目文件无需逐项改版本号。
+- **迁移适配**：AwAUI 0.4.0 移除了 `Element` 上的旧 `GetBoundingRect()` 扩展/实例入口，统一保留 `GetBoundingClientRect()`。主程序 `ViewerStage`、`SettingsOverlay` 等原本已使用 `GetBoundingClientRect()`，因此产品代码零改动；`tests/Picasa.AwA.Tests/FeatureTests.cs` 中 28 处旧 `GetBoundingRect()` 调用批量替换为 `GetBoundingClientRect()`（与 `UiTests` 一致）。其余 `Component.Build()`、`State<T>`、Arc 控件、本地化、Headless、Launcher 等 API 均保持兼容。
+- **恢复与构建验证**：`dotnet test` 全量恢复并锁定 `AwAUI` / `AwAUI.Arc` 等为 0.4.0；`dotnet list package` 检查 App/Imaging/Desktop/Browser/Test 项目均为 0.4.0。全量 71 个 xUnit 测试通过；Preview 使用 0.4.0 生成 1440×900 截图 `errors=0`；`dotnet publish` Windows x64 NativeAOT `0.26.0` 成功并冒烟通过；Browser Release 发布（生成 `wwwroot` 与 0.26.0 WASM 包）通过；Android `net11.0-android` Release 构建通过（仅编译验证，未连接设备）。
