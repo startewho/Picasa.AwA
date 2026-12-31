@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using AwAUI;
 using AwAUI.Graphics;
 
@@ -15,7 +16,7 @@ internal static class BitmapPyramid
     public const int MinimumEdge = 64;
     private const double LevelDivisor = 1.4;
 
-    public static IReadOnlyList<Bitmap> BuildLevels(Bitmap source, int minimumEdge = MinimumEdge)
+    public static IReadOnlyList<Bitmap> BuildLevels(Bitmap source, int minimumEdge = MinimumEdge, CancellationToken ct = default)
     {
         var levels = new List<Bitmap>();
         try
@@ -23,12 +24,13 @@ internal static class BitmapPyramid
             var current = source;
             for (int i = 0; i < 24; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 int maxEdge = Math.Max(current.Width, current.Height);
                 if (maxEdge <= minimumEdge) break;
                 int dw = Math.Max(1, (int)Math.Round(current.Width / LevelDivisor));
                 int dh = Math.Max(1, (int)Math.Round(current.Height / LevelDivisor));
                 if (dw >= current.Width && dh >= current.Height) break;
-                var next = PixelOps.ResizeBitmap(current, dw, dh);
+                var next = PixelOps.ResizeBitmap(current, dw, dh, ct);
                 levels.Add(next);
                 current = next;
             }

@@ -101,7 +101,7 @@ public sealed partial class ImageCodecService
     }
 
     /// <summary>Builds downscaled display levels from a detached snapshot (call off the UI thread).</summary>
-    public static IReadOnlyList<Bitmap> BuildDisplayLevels(Bitmap source) => BitmapPyramid.BuildLevels(source);
+    public static IReadOnlyList<Bitmap> BuildDisplayLevels(Bitmap source, CancellationToken ct = default) => BitmapPyramid.BuildLevels(source, ct: ct);
 
     private BitmapDecodeResult DecodeFrameToBitmapCore(ImageFrame frame, long maxPixels, bool buildDisplayLevels, CancellationToken ct)
     {
@@ -124,7 +124,7 @@ public sealed partial class ImageCodecService
                 int th = Math.Max(1, (int)Math.Floor(bmp.Height * factor));
                 if (tw < bmp.Width || th < bmp.Height)
                 {
-                    var shrunk = PixelOps.ResizeBitmap(bmp, tw, th);
+                    var shrunk = PixelOps.ResizeBitmap(bmp, tw, th, ct);
                     bmp.Dispose();
                     bmp = shrunk;
                 }
@@ -178,7 +178,7 @@ public sealed partial class ImageCodecService
             var bmp = DecodeFrameToNewBitmap(frame, options, ct, out _);
             var (dw, dh) = PixelOps.FitWithin(bmp.Width, bmp.Height, maxEdge);
             if (dw == bmp.Width && dh == bmp.Height) return (bmp, false);
-            var small = PixelOps.ResizeBitmap(bmp, dw, dh);
+            var small = PixelOps.ResizeBitmap(bmp, dw, dh, ct);
             bmp.Dispose();
             return (small, false);
         }, ct).ConfigureAwait(false);

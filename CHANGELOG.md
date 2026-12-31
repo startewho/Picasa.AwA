@@ -2,6 +2,13 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.27 快速预览内存优化
+
+- **缩略图缓存按字节限额 + 显式释放**：`ThumbnailService` 新增 `maxBytes` 字节预算（桌面 48 MB / 移动 24 MB / 浏览器 16 MB）与 `CachedBytes` 统计；LRU 同时受条数与字节限制，淘汰条目在无引用时立即 `Dispose`，不再依赖不确定的 GC 终结器。新增 `TryAcquireCached` / `AcquireAsync` + `Release` 引用计数：`GridCell` 卸载/替换时释放，`Filmstrip` 滚动出视野时释放（保留可见范围 ±6 项并在重置/卸载时全部释放），被淘汰但仍被界面引用的位图延迟到最后一个引用释放后安全销毁；磁盘缓存改为在解码并发闸门内用 `FileStream.ReadExactly` 按行直接读入 `Bitmap`，移除 `File.ReadAllBytes` 的整图临时副本。
+- **快速切图内存峰值控制**：主图解码加入 `_docDecodeGate` 串行化（预览、分页切换、放大升级共用），避免快速切换时多个解码缓冲叠加；显示金字塔延迟 160ms 构建且仅在图像保持显示时于 UI 线程安全克隆快照，切换立即取消（`BitmapPyramid.BuildLevels`、`PixelOps.ResizeBitmap`、`ImageCodecService.BuildDisplayLevels` 支持 `CancellationToken` 并在行循环中响应取消），被跳过的图片不再分配金字塔和克隆内存。
+- **高 DPI 首屏不再直接升到 24 MP**：修复启动时布局前预览预算较低，而 150%/200% 缩放下适配窗口立即触发 `DetailRequested` 并直接解码完整 24 MP（96 MB 位图）的问题。`UpgradeResolutionAsync` 现在先按当前视口 `PreviewDecodeBudget` 解码到中间预览档，保留 `CanUpgrade` 供继续放大时再升级完整细节，并修正 `BuildDecodeNote` 对中间预览档的提示。
+- **验证**：新增 `Display_pyramid_build_observes_cancellation`、`Thumbnail_cache_respects_byte_budget_and_pins`、`High_dpi_fit_upgrade_uses_viewport_preview_before_full_detail` 三个回归测试，全量 74 个 xUnit 测试通过；无头快速预览基准（36 张 6000×4000 JPEG，约 55ms 切一张）在 2× 缩放下峰值 Working Set 约 540 MB → 334 MB、稳定后约 461 MB → 283 MB，1× 缩放下峰值约 213 MB → 171 MB；Preview 截图诊断错误为 0；桌面 NativeAOT `0.27.0` 冒烟与 Browser Release 构建/发布通过。
+
 ## v0.26 更新 AwAUI / AwA.Arc 到 0.4.0
 
 - **依赖更新**：`Directory.Build.props` 将 `AwAuiVersion` 由 `0.3.32` 更新至最新稳定版 `0.4.0`，`ArcVersion` 由 `0.3.11` 更新至 `0.4.0`；覆盖 `AwAUI`、`AwAUI.Imaging`、`AwAUI.Graphics`、`AwAUI.Localization`、`AwAUI.Localization.Json`、`AwAUI.Headless`、`AwAUI.Desktop.App`、`AwAUI.Browser.App`、`AwAUI.Android.App`、`AwAUI.DevTools` 与 `AwAUI.Arc` 全套依赖；`Sdcb.SimdCodecs 2.1.0`、`ZXing.Net 0.16.11` 保持不变。

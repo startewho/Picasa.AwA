@@ -176,6 +176,47 @@ public sealed class ImagingTests
     }
 
     [Fact]
+    public async Task Display_pyramid_build_observes_cancellation()
+    {
+        var codec = new ImageCodecService();
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"));
+        var result = await codec.DecodeFirstFrameWithInfoAsync(item, 8_000_000, readMetadata: false, buildDisplayLevels: false);
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.ThrowsAny<OperationCanceledException>(() => ImageCodecService.BuildDisplayLevels(result.Decode.Bitmap, cts.Token));
+        }
+        finally { result.Decode.DisposeAll(); }
+    }
+
+    [Fact]
+    public async Task Thumbnail_cache_respects_byte_budget_and_pins()
+    {
+        var codec = new ImageCodecService();
+        var service = new ThumbnailService(codec, null, maxEntries: 100, maxBytes: 1_048_576);
+        var item = MediaItem.FromPath(Path.Combine(TestFiles.SampleDirectory, "a-gradient.png"));
+        try
+        {
+            var pinned = await service.AcquireAsync(item, 200);
+            Assert.NotNull(pinned);
+            for (int edge = 201; edge <= 230; edge++)
+            {
+                var bitmap = await service.LoadAsync(item, edge);
+                Assert.NotNull(bitmap);
+                Assert.True(service.CachedBytes <= 1_048_576, $"memory cache exceeded byte budget: {service.CachedBytes}");
+            }
+            Assert.True(service.CachedBytes <= 1_048_576);
+            service.Release(pinned);
+            Assert.True(service.CachedBytes <= 1_048_576);
+        }
+        finally
+        {
+            service.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Thumbnail_decodes_pause_while_foreground_image_is_loading()
     {
         var codec = new ImageCodecService();

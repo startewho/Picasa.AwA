@@ -19,7 +19,10 @@ public sealed class ThumbnailService
     {
         public string Key { get; } = key;
         public Bitmap Bitmap { get; } = bitmap;
+        public long Bytes { get; } = (long)bitmap.Width * bitmap.Height * 4;
     }
+
+    private const long DefaultMaxBytes = 48L * 1024 * 1024;
 
     private readonly ImageCodecService _codec;
     private readonly SemaphoreSlim _decodeGate;
@@ -29,15 +32,20 @@ public sealed class ThumbnailService
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _memory = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _lru = new();
+    private readonly Dictionary<Bitmap, int> _pins = new();
+    private readonly HashSet<Bitmap> _retiredPinned = new();
     private readonly int _maxEntries;
+    private readonly long _maxBytes;
+    private long _cachedBytes;
     private bool _disposed;
     private bool _foregroundBusy;
     private TaskCompletionSource<bool>? _resumeSignal;
 
-    public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 220)
+    public ThumbnailService(ImageCodecService codec, string? cacheDirectory, int maxEntries = 220, long maxBytes = DefaultMaxBytes)
     {
         _codec = codec;
         _maxEntries = Math.Max(32, maxEntries);
+        _maxBytes = Math.Max(1L * 1024 * 1024, maxBytes);
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
         int decodeConcurrency = mobile ? 1 : 2;
         _decodeGate = new SemaphoreSlim(decodeConcurrency, decodeConcurrency);
@@ -84,6 +92,17 @@ public sealed class ThumbnailService
 
     public string? CacheDirectory => _cacheDirectory;
 
+    /// <summary>Current unmanaged pixel memory held by the in-memory LRU (excluding retired-but-pinned bitmaps).</summary>
+    public long CachedBytes
+    {
+        get { lock (_gate) return _cachedBytes; }
+    }
+
+    public int CachedEntryCount
+    {
+        get { lock (_gate) return _memory.Count; }
+    }
+
     /// <summary>Enable the on-disk thumbnail cache. Must be called before the first thumbnail is requested.</summary>
     public void EnableDiskCache(string? directory)
     {
@@ -127,18 +146,38 @@ public sealed class ThumbnailService
     public static string KeyOf(MediaItem item, int edge) =>
         edge.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.Id + "|" + item.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + item.ModifiedUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|v2";
 
+    /// <summary>Cache lookup without pinning. Intended for callers that only inspect cache state or tests.</summary>
     public Bitmap? TryGetCached(MediaItem item, int edge)
     {
         var key = KeyOf(item, edge);
         lock (_gate)
         {
             if (_disposed || !_memory.TryGetValue(key, out var node)) return null;
-            _lru.Remove(node);
-            _lru.AddFirst(node);
+            TouchLocked(node);
             return node.Value.Bitmap;
         }
     }
 
+    /// <summary>
+    /// Cache lookup for UI consumers. On a hit the returned bitmap is pinned until <see cref="Release"/> is called,
+    /// so LRU eviction can never dispose pixels that are still being painted.
+    /// </summary>
+    public Bitmap? TryAcquireCached(MediaItem item, int edge)
+    {
+        var key = KeyOf(item, edge);
+        lock (_gate)
+        {
+            if (_disposed || !_memory.TryGetValue(key, out var node)) return null;
+            TouchLocked(node);
+            PinLocked(node.Value.Bitmap);
+            return node.Value.Bitmap;
+        }
+    }
+
+    /// <summary>
+    /// Loads a thumbnail shared through the cache without pinning it. UI cells should use
+    /// <see cref="AcquireAsync"/> + <see cref="Release"/> so cache eviction can reclaim pixels safely.
+    /// </summary>
     public async Task<Bitmap?> LoadAsync(MediaItem item, int edge, CancellationToken ct = default)
     {
         if (_disposed) return null;
@@ -147,12 +186,31 @@ public sealed class ThumbnailService
         try
         {
             var loaded = await Task.Run(() => LoadCoreAsync(item, edge, key, ct), ct).ConfigureAwait(false);
-            if (loaded is not null && !AddToMemory(key, loaded))
+            if (loaded is null) return null;
+            Bitmap? result = null;
+            Bitmap? duplicate = null;
+            List<Bitmap>? evicted = null;
+            lock (_gate)
             {
-                loaded.Dispose();
-                return null;
+                if (_disposed)
+                {
+                    duplicate = loaded;
+                }
+                else if (_memory.TryGetValue(key, out var existing))
+                {
+                    TouchLocked(existing);
+                    duplicate = loaded;
+                    result = existing.Value.Bitmap;
+                }
+                else
+                {
+                    AddEntryLocked(key, loaded, ref evicted);
+                    result = loaded;
+                }
             }
-            return loaded;
+            duplicate?.Dispose();
+            DisposeList(evicted);
+            return result;
         }
         catch (OperationCanceledException)
         {
@@ -164,6 +222,88 @@ public sealed class ThumbnailService
         }
     }
 
+    /// <summary>
+    /// Loads a thumbnail and pins it for a UI consumer. The caller must call <see cref="Release"/> with the returned
+    /// bitmap when done drawing it (cell unmount, replacement, or filmstrip scroll-out).
+    /// </summary>
+    public async Task<Bitmap?> AcquireAsync(MediaItem item, int edge, CancellationToken ct = default)
+    {
+        if (_disposed) return null;
+        var key = KeyOf(item, edge);
+        lock (_gate)
+        {
+            if (_disposed) return null;
+            if (_memory.TryGetValue(key, out var node))
+            {
+                TouchLocked(node);
+                PinLocked(node.Value.Bitmap);
+                return node.Value.Bitmap;
+            }
+        }
+        try
+        {
+            var loaded = await Task.Run(() => LoadCoreAsync(item, edge, key, ct), ct).ConfigureAwait(false);
+            if (loaded is null) return null;
+            Bitmap? result = null;
+            Bitmap? duplicate = null;
+            List<Bitmap>? evicted = null;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    duplicate = loaded;
+                }
+                else if (_memory.TryGetValue(key, out var existing))
+                {
+                    TouchLocked(existing);
+                    PinLocked(existing.Value.Bitmap);
+                    duplicate = loaded;
+                    result = existing.Value.Bitmap;
+                }
+                else
+                {
+                    AddEntryLocked(key, loaded, ref evicted);
+                    PinLocked(loaded);
+                    result = loaded;
+                }
+            }
+            duplicate?.Dispose();
+            DisposeList(evicted);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Releases one pin obtained from <see cref="TryAcquireCached"/> or <see cref="AcquireAsync"/>.</summary>
+    public void Release(Bitmap? bitmap)
+    {
+        if (bitmap is null) return;
+        bool dispose = false;
+        lock (_gate)
+        {
+            if (_pins.TryGetValue(bitmap, out int count))
+            {
+                if (count <= 1)
+                {
+                    _pins.Remove(bitmap);
+                    if (_retiredPinned.Remove(bitmap)) dispose = true;
+                }
+                else
+                {
+                    _pins[bitmap] = count - 1;
+                }
+            }
+        }
+        if (dispose) TryDispose(bitmap);
+    }
+
     private async Task<Bitmap?> LoadCoreAsync(MediaItem item, int edge, string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -173,10 +313,10 @@ public sealed class ThumbnailService
         {
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
             cachePath = Path.Combine(cacheDirectory, hash[..2], hash + ".pth");
-            if (TryReadDisk(cachePath, out var diskBitmap)) return diskBitmap;
         }
 
-        // Bound concurrent heavy decodes: large formats without native scaling can transiently hold a full frame.
+        // Bound concurrent thumbnail work (both disk-cache reads and heavy decodes): large formats without native
+        // scaling can transiently hold a full frame, and rapid grid scrolling must not fan out into many allocations.
         // While the main viewer image is loading, thumbnails wait instead of competing for CPU/IO.
         Bitmap? bmp = null;
         while (true)
@@ -192,6 +332,7 @@ public sealed class ThumbnailService
         try
         {
             ct.ThrowIfCancellationRequested();
+            if (cachePath is not null && TryReadDisk(cachePath, out var diskBitmap)) return diskBitmap;
             (bmp, _) = await _codec.DecodeThumbnailToBitmapAsync(item, edge, ct).ConfigureAwait(false);
         }
         finally
@@ -212,18 +353,21 @@ public sealed class ThumbnailService
         try
         {
             if (!File.Exists(path)) return false;
-            var bytes = File.ReadAllBytes(path);
-            if (bytes.Length < 12 || bytes[0] != (byte)'P' || bytes[1] != (byte)'T' || bytes[2] != (byte)'H' || bytes[3] != (byte)'1') return false;
-            int w = BitConverter.ToInt32(bytes, 4);
-            int h = BitConverter.ToInt32(bytes, 8);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 16 * 1024, FileOptions.SequentialScan);
+            if (fs.Length < 12) return false;
+            var header = new byte[12];
+            fs.ReadExactly(header);
+            if (header[0] != (byte)'P' || header[1] != (byte)'T' || header[2] != (byte)'H' || header[3] != (byte)'1') return false;
+            int w = BitConverter.ToInt32(header, 4);
+            int h = BitConverter.ToInt32(header, 8);
             if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return false;
             long expected = (long)w * h * 4;
-            if (bytes.Length - 12 != expected) return false;
+            if (fs.Length - 12 != expected) return false;
             var bmp = new Bitmap(new PixelSize(w, h), AwAUI.Graphics.PixelFormat.Bgra8888);
             try
             {
                 for (int y = 0; y < h; y++)
-                    bytes.AsSpan(12 + y * w * 4, w * 4).CopyTo(bmp.GetRow(y));
+                    fs.ReadExactly(bmp.GetRow(y));
                 bmp.Invalidate();
                 bitmap = bmp;
                 return true;
@@ -257,33 +401,71 @@ public sealed class ThumbnailService
         File.Move(tmp, path);
     }
 
-    private bool AddToMemory(string key, Bitmap bitmap)
+    private static void TouchLocked(LinkedListNode<CacheEntry> node)
     {
-        lock (_gate)
+        var list = node.List;
+        if (list is null) return;
+        list.Remove(node);
+        list.AddFirst(node);
+    }
+
+    private void PinLocked(Bitmap bitmap)
+    {
+        _pins[bitmap] = (_pins.TryGetValue(bitmap, out int count) ? count : 0) + 1;
+    }
+
+    private void AddEntryLocked(string key, Bitmap bitmap, ref List<Bitmap>? disposeLater)
+    {
+        var entry = new CacheEntry(key, bitmap);
+        var node = _lru.AddFirst(entry);
+        _memory[key] = node;
+        _cachedBytes += entry.Bytes;
+        while ((_cachedBytes > _maxBytes || _memory.Count > _maxEntries) &&
+               _lru.Last is { } last && !ReferenceEquals(last, node))
         {
-            if (_disposed) return false;
-            if (_memory.ContainsKey(key)) return true;
-            var node = _lru.AddFirst(new CacheEntry(key, bitmap));
-            _memory[key] = node;
-            while (_memory.Count > _maxEntries && _lru.Last is { } last)
+            _lru.RemoveLast();
+            _memory.Remove(last.Value.Key);
+            _cachedBytes -= last.Value.Bytes;
+            if (_pins.TryGetValue(last.Value.Bitmap, out int pins) && pins > 0)
             {
-                _lru.RemoveLast();
-                _memory.Remove(last.Value.Key);
-                // Do not dispose: visible cells may still hold this bitmap until their next rebuild.
-                // Once unreferenced, Bitmap's finalizer releases the unmanaged pixels.
+                // A visible cell/filmstrip still paints this bitmap; keep it alive until Release drops the last pin.
+                _retiredPinned.Add(last.Value.Bitmap);
             }
-            return true;
+            else
+            {
+                (disposeLater ??= new List<Bitmap>()).Add(last.Value.Bitmap);
+            }
         }
+    }
+
+    private static void DisposeList(List<Bitmap>? bitmaps)
+    {
+        if (bitmaps is null) return;
+        foreach (var bitmap in bitmaps) TryDispose(bitmap);
+    }
+
+    private static void TryDispose(Bitmap bitmap)
+    {
+        try { bitmap.Dispose(); } catch { }
     }
 
     public void ClearMemory()
     {
+        List<Bitmap>? dispose = null;
         lock (_gate)
         {
             if (_disposed) return;
+            foreach (var entry in _lru)
+            {
+                var bitmap = entry.Bitmap;
+                if (_pins.TryGetValue(bitmap, out int pins) && pins > 0) _retiredPinned.Add(bitmap);
+                else (dispose ??= new List<Bitmap>()).Add(bitmap);
+            }
             _memory.Clear();
             _lru.Clear();
+            _cachedBytes = 0;
         }
+        DisposeList(dispose);
     }
 
     /// <summary>
@@ -292,23 +474,25 @@ public sealed class ThumbnailService
     /// </summary>
     public void Dispose()
     {
-        List<CacheEntry>? entries = null;
+        List<Bitmap>? entries = null;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             _resumeSignal?.TrySetResult(true);
             _resumeSignal = null;
-            entries = new List<CacheEntry>(_lru);
+            entries = new List<Bitmap>(_lru.Count + _retiredPinned.Count);
+            foreach (var entry in _lru) entries.Add(entry.Bitmap);
+            foreach (var bitmap in _retiredPinned) entries.Add(bitmap);
             _memory.Clear();
             _lru.Clear();
+            _pins.Clear();
+            _retiredPinned.Clear();
+            _cachedBytes = 0;
         }
         if (entries is not null)
         {
-            foreach (var entry in entries)
-            {
-                try { entry.Bitmap.Dispose(); } catch { }
-            }
+            foreach (var bitmap in entries) TryDispose(bitmap);
         }
     }
 }

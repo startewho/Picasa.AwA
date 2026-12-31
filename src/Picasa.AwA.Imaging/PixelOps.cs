@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using AwAUI;
 using AwAUI.Graphics;
 
@@ -7,7 +8,7 @@ namespace Picasa.AwA.Imaging;
 internal static class PixelOps
 {
     /// <summary>Area-average downscale from one premultiplied BGRA Bitmap straight into a smaller Bitmap.</summary>
-    public static unsafe Bitmap ResizeBitmap(Bitmap src, int dw, int dh)
+    public static unsafe Bitmap ResizeBitmap(Bitmap src, int dw, int dh, CancellationToken ct = default)
     {
         if (dw <= 0 || dh <= 0) throw new ArgumentOutOfRangeException(nameof(dw));
         dw = Math.Min(dw, src.Width);
@@ -21,6 +22,7 @@ internal static class PixelOps
             int sw = src.Width, sh = src.Height;
             for (int y = 0; y < dh; y++)
             {
+                ct.ThrowIfCancellationRequested();
                 int y0 = (int)((long)y * sh / dh);
                 int y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * sh / dh));
                 if (y1 > sh) y1 = sh;

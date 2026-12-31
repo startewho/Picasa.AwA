@@ -112,10 +112,40 @@ internal sealed class Filmstrip : Component
             try { _surface.ReleasePointerCapture(_dragPointer); } catch { }
         }
         _dragPointer = -1;
-        _bitmaps.Clear();
+        ReleaseAllBitmaps();
         _loading.Clear();
         _failed.Clear();
         base.OnUnmount();
+    }
+
+    private void ReleaseAllBitmaps()
+    {
+        if (_bitmaps.Count == 0) return;
+        if (_store is not null)
+        {
+            foreach (var bitmap in _bitmaps.Values) _store.Thumbnails.Release(bitmap);
+        }
+        _bitmaps.Clear();
+    }
+
+    private void TrimBitmaps(int first, int last)
+    {
+        if (_bitmaps.Count <= 16) return;
+        int keepFirst = Math.Max(0, first - 6);
+        int keepLast = Math.Min(_entries.Count - 1, last + 6);
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = keepFirst; i <= keepLast; i++) keep.Add(_entries[i].Item.Id);
+        List<string>? remove = null;
+        foreach (string id in _bitmaps.Keys)
+        {
+            if (!keep.Contains(id)) (remove ??= new List<string>()).Add(id);
+        }
+        if (remove is null) return;
+        var store = _store;
+        foreach (string id in remove)
+        {
+            if (_bitmaps.Remove(id, out var bitmap)) store?.Thumbnails.Release(bitmap);
+        }
     }
 
     protected override Node Build()
@@ -177,7 +207,7 @@ internal sealed class Filmstrip : Component
         try { _loadCts.Cancel(); } catch { }
         _loadCts.Dispose();
         _loadCts = new CancellationTokenSource();
-        _bitmaps.Clear();
+        ReleaseAllBitmaps();
         _loading.Clear();
         _failed.Clear();
         _entryIds.Clear();
@@ -346,6 +376,7 @@ internal sealed class Filmstrip : Component
             _loading.Add(item.Id);
             StartLoad(item.Id, item, _loadCts.Token);
         }
+        TrimBitmaps(first, last);
     }
 
     private void StartLoad(string id, MediaItem item, CancellationToken ct)
@@ -355,16 +386,25 @@ internal sealed class Filmstrip : Component
         _ = Task.Run(async () =>
         {
             Bitmap? bmp = null;
-            try { bmp = await store.Thumbnails.LoadAsync(item, AppLimits.StripThumbEdge, ct).ConfigureAwait(false); }
+            try { bmp = await store.Thumbnails.AcquireAsync(item, AppLimits.StripThumbEdge, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
             catch { bmp = null; }
-            if (ct.IsCancellationRequested) return;
+            if (!_attached || ct.IsCancellationRequested)
+            {
+                store.Thumbnails.Release(bmp);
+                return;
+            }
             store.Post(() =>
             {
-                if (!_attached || ct.IsCancellationRequested) return;
+                if (!_attached || ct.IsCancellationRequested)
+                {
+                    store.Thumbnails.Release(bmp);
+                    return;
+                }
                 _loading.Remove(id);
                 if (bmp is null) _failed.Add(id);
-                else if (!_bitmaps.ContainsKey(id)) _bitmaps[id] = bmp;
+                else if (_bitmaps.ContainsKey(id)) store.Thumbnails.Release(bmp);
+                else _bitmaps[id] = bmp;
                 InvalidateStrip();
             });
         }, ct);

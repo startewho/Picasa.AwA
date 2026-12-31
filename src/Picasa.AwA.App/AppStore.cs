@@ -41,6 +41,8 @@ public sealed class AppStore
     private CancellationTokenSource? _inspectCts = new();
     private int _inspectEpoch;
     private int _inspectWorkersStarted;
+    private readonly SemaphoreSlim _docDecodeGate = new(1, 1);
+    private const int PyramidDelayMs = 160;
     private CancellationTokenSource? _docCts;
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
@@ -55,13 +57,15 @@ public sealed class AppStore
     private CancellationTokenSource? _qrCts;
     private int _qrGen;
     private bool _upgradeInFlight;
+    private bool _previewTierUpgraded;
     private TimeSpan _slideshowDue = TimeSpan.MinValue;
 
     public AppStore()
     {
         _codec = new ImageCodecService(TranslateImaging);
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
-        _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220);
+        long thumbnailCacheBytes = OperatingSystem.IsBrowser() ? 16L * 1024 * 1024 : mobile ? 24L * 1024 * 1024 : 48L * 1024 * 1024;
+        _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220, thumbnailCacheBytes);
         int fixedConcurrency = mobile ? 2 : Math.Clamp(Environment.ProcessorCount, 2, 4);
         _inspectFixedGate = new SemaphoreSlim(fixedConcurrency, fixedConcurrency);
         _inspectSlowGate = new SemaphoreSlim(2, 2);
@@ -1830,6 +1834,7 @@ public sealed class AppStore
         _slideshowDue = TimeSpan.MinValue;
         StopDocumentWork();
         int gen = ++_docGen;
+        _previewTierUpgraded = false;
         var cts = new CancellationTokenSource();
         _docCts = cts;
         var ct = cts.Token;
@@ -1853,22 +1858,26 @@ public sealed class AppStore
             {
                 // One decoder open: build header + decode frame 0 together. EXIF/ICC metadata is deferred until
                 // the info panel is actually opened (or loaded in the background after the image is visible).
-                first = await _codec.DecodeFirstFrameWithInfoAsync(item, previewBudget, false, false, ct).ConfigureAwait(false);
+                // Serialize foreground decodes so rapid preview switching never stacks multiple full decode buffers.
+                await _docDecodeGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    first = await _codec.DecodeFirstFrameWithInfoAsync(item, previewBudget, false, false, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _docDecodeGate.Release();
+                }
                 ct.ThrowIfCancellationRequested();
                 var frameResult = first;
                 first = null;
-                Bitmap? pyramidSource = null;
-                if (frameResult.Header.FrameKind != FrameKind.Animation &&
-                    Math.Max(frameResult.Decode.Bitmap.Width, frameResult.Decode.Bitmap.Height) > 64)
-                {
-                    try { pyramidSource = ImageCodecService.CloneBitmapForDisplayLevels(frameResult.Decode.Bitmap); }
-                    catch { pyramidSource = null; }
-                }
+                var previewCommitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested)
                     {
                         frameResult.Decode.DisposeAll();
+                        previewCommitted.TrySetResult(false);
                         return;
                     }
                     var header = frameResult.Header;
@@ -1885,40 +1894,85 @@ public sealed class AppStore
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
                     if (InfoOpen.Peek()) StartActiveMetadataLoad(gen, item);
+                    previewCommitted.TrySetResult(true);
                 });
+                if (!await previewCommitted.Task.WaitAsync(ct).ConfigureAwait(false)) return;
 
-                // Build the display pyramid after the first frame has been committed, from a detached snapshot
-                // so it can never race with the stage retiring the displayed bitmap on image switches.
-                if (pyramidSource is not null)
+                // Rapid preview often advances before the pyramid is needed. Defer building display levels briefly
+                // (cancelled immediately on switch) so skipped images never allocate the snapshot + dense levels.
+                await Task.Delay(PyramidDelayMs, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var displayedBitmap = frameResult.Decode.Bitmap;
+                if (frameResult.Header.FrameKind == FrameKind.Animation ||
+                    Math.Max(displayedBitmap.Width, displayedBitmap.Height) <= 64)
+                    return;
+
+                // Clone the displayed bitmap on the UI thread only after the image has settled, so the background
+                // pyramid builder can never race with the stage retiring/disposing the displayed source bitmap.
+                var cloneReady = new TaskCompletionSource<Bitmap?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Post(() =>
                 {
-                    IReadOnlyList<Bitmap>? levels = null;
-                    try
+                    if (gen != _docGen || ct.IsCancellationRequested || !ReferenceEquals(Stage.Bitmap, displayedBitmap))
                     {
-                        ct.ThrowIfCancellationRequested();
-                        levels = ImageCodecService.BuildDisplayLevels(pyramidSource);
+                        cloneReady.TrySetResult(null);
+                        return;
                     }
-                    catch (OperationCanceledException) { }
-                    catch { levels = null; }
-                    finally { pyramidSource.Dispose(); }
-                    if (levels is { Count: > 0 })
+                    Bitmap? snapshot = null;
+                    try { snapshot = ImageCodecService.CloneBitmapForDisplayLevels(displayedBitmap); }
+                    catch { snapshot = null; }
+                    if (snapshot is not null && (gen != _docGen || ct.IsCancellationRequested))
                     {
-                        if (ct.IsCancellationRequested)
+                        try { snapshot.Dispose(); } catch { }
+                        snapshot = null;
+                    }
+                    cloneReady.TrySetResult(snapshot);
+                });
+                Bitmap? pyramidSource;
+                try
+                {
+                    pyramidSource = await cloneReady.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The queued UI clone may still complete after cancellation; make sure its bitmap is released.
+                    _ = cloneReady.Task.ContinueWith(static t =>
+                    {
+                        if (t.Status == TaskStatus.RanToCompletion && t.Result is { } bmp)
                         {
-                            foreach (var level in levels) { try { level.Dispose(); } catch { } }
+                            try { bmp.Dispose(); } catch { }
                         }
-                        else
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    throw;
+                }
+                if (pyramidSource is null) return;
+
+                IReadOnlyList<Bitmap>? levels = null;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    levels = ImageCodecService.BuildDisplayLevels(pyramidSource, ct);
+                }
+                catch (OperationCanceledException) { }
+                catch { levels = null; }
+                finally { pyramidSource.Dispose(); }
+                if (levels is { Count: > 0 })
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        foreach (var level in levels) { try { level.Dispose(); } catch { } }
+                    }
+                    else
+                    {
+                        var builtLevels = levels;
+                        Post(() =>
                         {
-                            var builtLevels = levels;
-                            Post(() =>
+                            if (gen != _docGen || ct.IsCancellationRequested)
                             {
-                                if (gen != _docGen || ct.IsCancellationRequested)
-                                {
-                                    foreach (var level in builtLevels) { try { level.Dispose(); } catch { } }
-                                    return;
-                                }
-                                Stage.AttachDisplayLevels(frameResult.Decode.Bitmap, builtLevels);
-                            });
-                        }
+                                foreach (var level in builtLevels) { try { level.Dispose(); } catch { } }
+                                return;
+                            }
+                            Stage.AttachDisplayLevels(displayedBitmap, builtLevels);
+                        });
                     }
                 }
             }
@@ -1956,8 +2010,8 @@ public sealed class AppStore
         var parts = new List<string>();
         if (result.WasDownscaled)
         {
-            if (upgraded) parts.Add(Tr("note.upgraded", result.Width, result.Height));
-            else if (CanUpgrade(result)) parts.Add(Tr("note.preview", result.Width, result.Height));
+            if (CanUpgrade(result)) parts.Add(Tr("note.preview", result.Width, result.Height));
+            else if (upgraded) parts.Add(Tr("note.upgraded", result.Width, result.Height));
             else parts.Add(Tr("note.downscaled", result.Width, result.Height));
         }
         if (result.ToneMapped) parts.Add(Tr("note.toneMapped"));
@@ -1990,8 +2044,24 @@ public sealed class AppStore
         BitmapDecodeResult? result = null;
         try
         {
-            long displayBudget = EffectiveDisplayPixels;
-            result = await Task.Run(() => _codec.DecodeFrameToBitmapAsync(item, frame, displayBudget, ct), ct).ConfigureAwait(false);
+            // On high-DPI displays the fit-to-window view can be larger than the fast startup preview. Upgrade to
+            // the viewport-sized preview tier first instead of jumping straight to a full 24 MP decode; full detail
+            // remains available on a second request when the user actually zooms beyond that tier.
+            long fullBudget = EffectiveDisplayPixels;
+            long previewBudget = Stage.PreviewDecodeBudget(EffectivePreviewPixels);
+            long currentPixels = (long)Stage.ImageWidth * Stage.ImageHeight;
+            bool intermediate = !_previewTierUpgraded && currentPixels < previewBudget && previewBudget < fullBudget;
+            long decodeBudget = intermediate ? previewBudget : fullBudget;
+            if (intermediate) _previewTierUpgraded = true;
+            await _docDecodeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                result = await Task.Run(() => _codec.DecodeFrameToBitmapAsync(item, frame, decodeBudget, ct), ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _docDecodeGate.Release();
+            }
             var upgraded = result;
             result = null;
             Post(() =>
@@ -2010,7 +2080,7 @@ public sealed class AppStore
                 }
                 FrameNote.Value = BuildDecodeNote(upgraded, upgraded: true);
                 double fraction = upgraded.SourceWidth > 0 ? (double)upgraded.Width / upgraded.SourceWidth : 1.0;
-                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: false, decodedFraction: fraction, reusePreviousAsLevels: true);
+                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: CanUpgrade(upgraded), decodedFraction: fraction, reusePreviousAsLevels: true);
             });
         }
         catch (OperationCanceledException)
@@ -2121,6 +2191,7 @@ public sealed class AppStore
         var ct = cts.Token;
         int fgen = ++_frameGen;
         int docGen = _docGen;
+        _previewTierUpgraded = false;
         var item = ActiveEntryItem();
         long previewBudget = EffectivePreviewPixels;
         SetPhase(DocumentPhase.Loading);
@@ -2130,7 +2201,15 @@ public sealed class AppStore
             BitmapDecodeResult? decoded = null;
             try
             {
-                decoded = await _codec.DecodeFrameToBitmapAsync(item, next, previewBudget, ct, buildDisplayLevels: true).ConfigureAwait(false);
+                await _docDecodeGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    decoded = await _codec.DecodeFrameToBitmapAsync(item, next, previewBudget, ct, buildDisplayLevels: true).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _docDecodeGate.Release();
+                }
                 var loaded = decoded;
                 Post(() =>
                 {

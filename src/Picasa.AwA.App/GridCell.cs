@@ -26,6 +26,7 @@ internal sealed class GridCell : Component
     private CancellationTokenSource? _cts;
     private bool _alive;
     private string? _loadedId;
+    private Bitmap? _heldBitmap;
 
     protected override bool PropsEqual(Component other) =>
         other is GridCell c
@@ -59,7 +60,24 @@ internal sealed class GridCell : Component
         try { _cts?.Cancel(); } catch { }
         _cts?.Dispose();
         _cts = null;
+        ReleaseHeldBitmap();
         base.OnUnmount();
+    }
+
+    private void SetBitmap(Bitmap bitmap)
+    {
+        var previous = _heldBitmap;
+        if (ReferenceEquals(previous, bitmap)) return;
+        _heldBitmap = bitmap;
+        _bitmap.Value = bitmap;
+        if (previous is not null) _store?.Thumbnails.Release(previous);
+    }
+
+    private void ReleaseHeldBitmap()
+    {
+        var previous = _heldBitmap;
+        _heldBitmap = null;
+        if (previous is not null) _store?.Thumbnails.Release(previous);
     }
 
     private void StartLoad()
@@ -72,10 +90,10 @@ internal sealed class GridCell : Component
             _failed.Value = true;
             return;
         }
-        var cached = _store.Thumbnails.TryGetCached(Entry.Item, AppLimits.GridThumbEdge);
+        var cached = _store.Thumbnails.TryAcquireCached(Entry.Item, AppLimits.GridThumbEdge);
         if (cached is not null)
         {
-            _bitmap.Value = cached;
+            SetBitmap(cached);
             return;
         }
         _cts = new CancellationTokenSource();
@@ -85,15 +103,23 @@ internal sealed class GridCell : Component
         _ = Task.Run(async () =>
         {
             Bitmap? bmp = null;
-            try { bmp = await store.Thumbnails.LoadAsync(item, AppLimits.GridThumbEdge, ct).ConfigureAwait(false); }
+            try { bmp = await store.Thumbnails.AcquireAsync(item, AppLimits.GridThumbEdge, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
             catch { bmp = null; }
-            if (!_alive || ct.IsCancellationRequested) return;
+            if (!_alive || ct.IsCancellationRequested)
+            {
+                store.Thumbnails.Release(bmp);
+                return;
+            }
             store.Post(() =>
             {
-                if (!_alive || ct.IsCancellationRequested) return;
+                if (!_alive || ct.IsCancellationRequested)
+                {
+                    store.Thumbnails.Release(bmp);
+                    return;
+                }
                 if (bmp is null) _failed.Value = true;
-                else _bitmap.Value = bmp;
+                else SetBitmap(bmp);
             });
         }, ct);
     }

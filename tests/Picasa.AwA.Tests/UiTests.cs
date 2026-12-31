@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using AwAUI;
@@ -275,6 +276,33 @@ public sealed class UiTests
         ClickAt(s, toDark!.GetBoundingClientRect().Center);
         Assert.True(PumpUntil(s, () => ByClass(s, "picasa-app")?.HasClass("theme-light") == false), "dark theme class was not restored");
         Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
+    public void High_dpi_fit_upgrade_uses_viewport_preview_before_full_detail()
+    {
+        string dir = TestFiles.CreateLargeImageDirectory(6000, 4000);
+        try
+        {
+            PicasaApplication.StartupArgument = dir;
+            PicasaApplication.AutoOpenIndex = 0;
+            PicasaApplication.AutoOpenInfo = false;
+            using var s = Start(1200, 800, 2.0, forceLight: false);
+            var store = PicasaShell.ActiveStore ?? throw new InvalidOperationException("PicasaShell store is not active");
+            Assert.True(PumpUntil(s, () => store.Phase.Peek() == DocumentPhase.Ready && store.Stage.Bitmap is not null, 20000),
+                "24MP image did not become ready");
+            // The first startup decode uses the pre-layout fallback budget; on a 2x display the fit view then
+            // upgrades to the viewport preview tier (~6 MP), not the full 24 MP display-detail tier.
+            Assert.True(PumpUntil(s, () => (store.Stage.Bitmap?.Width ?? 0) > 2000, 20000),
+                "high-DPI fit preview upgrade did not finish: " + store.Stage.Bitmap?.Width);
+            Assert.True(store.Stage.Bitmap!.Width < 4000,
+                $"fit view should stay on the viewport preview tier, got {store.Stage.Bitmap.Width}x{store.Stage.Bitmap.Height}");
+            Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     [Fact]
