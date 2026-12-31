@@ -279,6 +279,22 @@ public sealed class UiTests
     }
 
     [Fact]
+    public void Deep_zoom_out_builds_display_levels_lazily()
+    {
+        PicasaApplication.StartupArgument = TestFiles.LargeImageDirectory;
+        PicasaApplication.AutoOpenIndex = 0;
+        PicasaApplication.AutoOpenInfo = false;
+        using var s = Start(1100, 760, 1.0, forceLight: false);
+        var store = PicasaShell.ActiveStore ?? throw new InvalidOperationException("PicasaShell store is not active");
+        Assert.True(PumpUntil(s, () => store.Phase.Peek() == DocumentPhase.Ready && store.Stage.Bitmap is not null, 15000));
+        Assert.Equal(0, store.Stage.DisplayLevelCount);
+        store.Stage.ZoomBy(0.35);
+        Assert.True(PumpUntil(s, () => store.Stage.DisplayLevelCount > 0, 15000),
+            "deep zoom-out did not request a lazy display pyramid");
+        Assert.True(s.Diagnostics.Count == 0, string.Join("\n", s.Diagnostics.Select(d => d.ToString())));
+    }
+
+    [Fact]
     public void High_dpi_fit_upgrade_uses_viewport_preview_before_full_detail()
     {
         string dir = TestFiles.CreateLargeImageDirectory(6000, 4000);

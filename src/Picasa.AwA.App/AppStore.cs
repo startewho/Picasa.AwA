@@ -42,7 +42,6 @@ public sealed class AppStore
     private int _inspectEpoch;
     private int _inspectWorkersStarted;
     private readonly SemaphoreSlim _docDecodeGate = new(1, 1);
-    private const int PyramidDelayMs = 160;
     private CancellationTokenSource? _docCts;
     private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _frameCts;
@@ -64,12 +63,13 @@ public sealed class AppStore
     {
         _codec = new ImageCodecService(TranslateImaging);
         bool mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsBrowser();
-        long thumbnailCacheBytes = OperatingSystem.IsBrowser() ? 16L * 1024 * 1024 : mobile ? 24L * 1024 * 1024 : 48L * 1024 * 1024;
+        long thumbnailCacheBytes = OperatingSystem.IsBrowser() ? 8L * 1024 * 1024 : mobile ? 16L * 1024 * 1024 : 32L * 1024 * 1024;
         _thumbnails = new ThumbnailService(_codec, null, OperatingSystem.IsBrowser() ? 64 : mobile ? 80 : 220, thumbnailCacheBytes);
         int fixedConcurrency = mobile ? 2 : Math.Clamp(Environment.ProcessorCount, 2, 4);
         _inspectFixedGate = new SemaphoreSlim(fixedConcurrency, fixedConcurrency);
         _inspectSlowGate = new SemaphoreSlim(2, 2);
         Stage.DetailRequested += OnDetailRequested;
+        Stage.PyramidRequested += OnPyramidRequested;
         // Warm globalization data off the UI thread so official CultureInfo-based localization does not block
         // window creation on first use.
         _ = Task.Run(() =>
@@ -1727,6 +1727,10 @@ public sealed class AppStore
         var entries = Entries.Peek();
         if (index < 0 || index >= entries.Count) return;
         CancelScan();
+        // Grid thumbnails are not visible in the viewer; release the cache now so steady-state memory only pays
+        // for the few filmstrip thumbnails around the active image. Visible cells keep their pinned bitmaps until
+        // they unmount, then those are disposed by the cache's retired-pin path.
+        try { _thumbnails.ClearMemory(); } catch { }
         ActiveIndex.Value = index;
         SelectedId.Value = entries[index].Item.Id;
         SidebarOpen.Value = false;
@@ -1871,13 +1875,11 @@ public sealed class AppStore
                 ct.ThrowIfCancellationRequested();
                 var frameResult = first;
                 first = null;
-                var previewCommitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Post(() =>
                 {
                     if (gen != _docGen || ct.IsCancellationRequested)
                     {
                         frameResult.Decode.DisposeAll();
-                        previewCommitted.TrySetResult(false);
                         return;
                     }
                     var header = frameResult.Header;
@@ -1894,87 +1896,7 @@ public sealed class AppStore
                     if (header.FrameKind == FrameKind.Animation && header.FrameCount > 1) StartAnimation(gen, item);
                     else IsAnimationPlaying.Value = false;
                     if (InfoOpen.Peek()) StartActiveMetadataLoad(gen, item);
-                    previewCommitted.TrySetResult(true);
                 });
-                if (!await previewCommitted.Task.WaitAsync(ct).ConfigureAwait(false)) return;
-
-                // Rapid preview often advances before the pyramid is needed. Defer building display levels briefly
-                // (cancelled immediately on switch) so skipped images never allocate the snapshot + dense levels.
-                await Task.Delay(PyramidDelayMs, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-                var displayedBitmap = frameResult.Decode.Bitmap;
-                if (frameResult.Header.FrameKind == FrameKind.Animation ||
-                    Math.Max(displayedBitmap.Width, displayedBitmap.Height) <= 64)
-                    return;
-
-                // Clone the displayed bitmap on the UI thread only after the image has settled, so the background
-                // pyramid builder can never race with the stage retiring/disposing the displayed source bitmap.
-                var cloneReady = new TaskCompletionSource<Bitmap?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Post(() =>
-                {
-                    if (gen != _docGen || ct.IsCancellationRequested || !ReferenceEquals(Stage.Bitmap, displayedBitmap))
-                    {
-                        cloneReady.TrySetResult(null);
-                        return;
-                    }
-                    Bitmap? snapshot = null;
-                    try { snapshot = ImageCodecService.CloneBitmapForDisplayLevels(displayedBitmap); }
-                    catch { snapshot = null; }
-                    if (snapshot is not null && (gen != _docGen || ct.IsCancellationRequested))
-                    {
-                        try { snapshot.Dispose(); } catch { }
-                        snapshot = null;
-                    }
-                    cloneReady.TrySetResult(snapshot);
-                });
-                Bitmap? pyramidSource;
-                try
-                {
-                    pyramidSource = await cloneReady.Task.WaitAsync(ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // The queued UI clone may still complete after cancellation; make sure its bitmap is released.
-                    _ = cloneReady.Task.ContinueWith(static t =>
-                    {
-                        if (t.Status == TaskStatus.RanToCompletion && t.Result is { } bmp)
-                        {
-                            try { bmp.Dispose(); } catch { }
-                        }
-                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                    throw;
-                }
-                if (pyramidSource is null) return;
-
-                IReadOnlyList<Bitmap>? levels = null;
-                try
-                {
-                    ct.ThrowIfCancellationRequested();
-                    levels = ImageCodecService.BuildDisplayLevels(pyramidSource, ct);
-                }
-                catch (OperationCanceledException) { }
-                catch { levels = null; }
-                finally { pyramidSource.Dispose(); }
-                if (levels is { Count: > 0 })
-                {
-                    if (ct.IsCancellationRequested)
-                    {
-                        foreach (var level in levels) { try { level.Dispose(); } catch { } }
-                    }
-                    else
-                    {
-                        var builtLevels = levels;
-                        Post(() =>
-                        {
-                            if (gen != _docGen || ct.IsCancellationRequested)
-                            {
-                                foreach (var level in builtLevels) { try { level.Dispose(); } catch { } }
-                                return;
-                            }
-                            Stage.AttachDisplayLevels(displayedBitmap, builtLevels);
-                        });
-                    }
-                }
             }
             catch (OperationCanceledException)
             {
@@ -2021,6 +1943,56 @@ public sealed class AppStore
     private void OnDetailRequested()
     {
         _ = UpgradeResolutionAsync();
+    }
+
+    /// <summary>
+    /// Builds display pyramid levels lazily when the stage is actually zoomed out enough to need downsampled
+    /// bitmaps. Fit/100% viewing keeps only the base bitmap in steady state, saving roughly one base bitmap of memory.
+    /// </summary>
+    private void OnPyramidRequested()
+    {
+        if (Screen.Peek() != AppScreen.Viewer || Phase.Peek() != DocumentPhase.Ready) return;
+        var owner = Stage.Bitmap;
+        if (owner is null) return;
+        var header = ActiveHeader.Peek();
+        if (header is null || header.FrameKind == FrameKind.Animation || Math.Max(owner.Width, owner.Height) <= 64) return;
+        int docGen = _docGen;
+        var token = _docCts?.Token ?? CancellationToken.None;
+        if (token.IsCancellationRequested) return;
+        Bitmap snapshot;
+        try { snapshot = ImageCodecService.CloneBitmapForDisplayLevels(owner); }
+        catch { return; }
+        _ = Task.Run(async () =>
+        {
+            IReadOnlyList<Bitmap>? levels = null;
+            try
+            {
+                levels = ImageCodecService.BuildDisplayLevels(snapshot, token);
+            }
+            catch (OperationCanceledException) { }
+            catch { levels = null; }
+            finally { snapshot.Dispose(); }
+            if (levels is { Count: > 0 })
+            {
+                if (token.IsCancellationRequested)
+                {
+                    foreach (var level in levels) { try { level.Dispose(); } catch { } }
+                }
+                else
+                {
+                    var builtLevels = levels;
+                    Post(() =>
+                    {
+                        if (docGen != _docGen || token.IsCancellationRequested)
+                        {
+                            foreach (var level in builtLevels) { try { level.Dispose(); } catch { } }
+                            return;
+                        }
+                        Stage.AttachDisplayLevels(owner, builtLevels);
+                    });
+                }
+            }
+        }, token);
     }
 
     /// <summary>Re-decodes the current still/page at full detail when zooming past the preview bitmap's native resolution.</summary>
@@ -2080,7 +2052,9 @@ public sealed class AppStore
                 }
                 FrameNote.Value = BuildDecodeNote(upgraded, upgraded: true);
                 double fraction = upgraded.SourceWidth > 0 ? (double)upgraded.Width / upgraded.SourceWidth : 1.0;
-                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: CanUpgrade(upgraded), decodedFraction: fraction, reusePreviousAsLevels: true);
+                // Release the old preview instead of retaining it as a permanent level; downscaled levels are built
+                // lazily later only if the user zooms out far enough to need them.
+                Stage.SetImage(upgraded.Bitmap, upgraded.Width, upgraded.Height, placeholder: false, preserveView: true, ownsBitmap: true, canUpgradeDetail: CanUpgrade(upgraded), decodedFraction: fraction, reusePreviousAsLevels: false);
             });
         }
         catch (OperationCanceledException)

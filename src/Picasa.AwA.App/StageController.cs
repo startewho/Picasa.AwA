@@ -23,6 +23,7 @@ public sealed class StageController
     private bool _ownsBitmap;
     private bool _canUpgradeDetail;
     private bool _detailRequested;
+    private bool _levelsRequested;
     private double _decodedFraction = 1.0;
     private bool _lightStage;
     private ViewportTransform _transform = new(1, 0, 0);
@@ -92,6 +93,9 @@ public sealed class StageController
     /// <summary>Raised when the current preview bitmap is upscaled beyond its native resolution and a higher tier is available.</summary>
     public event Action? DetailRequested;
 
+    /// <summary>Raised once per displayed bitmap when it is zoomed out far enough to need downscaled display levels.</summary>
+    public event Action? PyramidRequested;
+
     public bool HasImage => _bitmap is not null && _imageWidth > 0 && _imageHeight > 0;
     public bool IsPlaceholder => _isPlaceholder;
     public bool IsFitMode => _fitMode;
@@ -113,6 +117,7 @@ public sealed class StageController
     internal double TransitionProgress => _transitionProgress;
     internal int TransitionDirection => _transitionDirection;
     internal bool HasOutgoingFrame => _outgoingBitmap is not null;
+    internal int DisplayLevelCount => _levels.Count;
 
     public void Attach(DrawingSurfaceElement surface, UIRoot? root)
     {
@@ -391,6 +396,7 @@ public sealed class StageController
         _isPlaceholder = !holdOutgoing && placeholder is not null;
         _canUpgradeDetail = false;
         _detailRequested = false;
+        _levelsRequested = false;
         _decodedFraction = 1.0;
         _fitMode = true;
         _needsFit = true;
@@ -439,6 +445,7 @@ public sealed class StageController
         _canUpgradeDetail = canUpgradeDetail;
         _decodedFraction = decodedFraction > 0 ? decodedFraction : 1.0;
         if (!preserveView) _detailRequested = false;
+        _levelsRequested = false;
         _drag.End();
 
         if (ownsBitmap)
@@ -546,6 +553,7 @@ public sealed class StageController
         _isPlaceholder = false;
         _canUpgradeDetail = false;
         _detailRequested = true;
+        _levelsRequested = false;
         _decodedFraction = 1.0;
         Invalidate();
     }
@@ -1143,6 +1151,7 @@ public sealed class StageController
     {
         if (!HasImage) return;
         RequestDetailIfNeeded();
+        RequestDisplayLevelsIfNeeded();
         var percent = ZoomPercent;
         int rounded = (int)Math.Round(percent * 10);
         if (!force && rounded == _lastZoomPercent && _fitMode == _lastFitMode) return;
@@ -1167,6 +1176,21 @@ public sealed class StageController
             _detailRequested = true;
             DetailRequested?.Invoke();
         }
+    }
+
+    /// <summary>
+    /// Fit and 100% viewing keep only the base bitmap; mild downsampling (1.4–2×) is handled by the renderer's
+    /// bounded mip cache. Build a dense pyramid only after deep zoom-out (&gt;2×) where repeated mip construction
+    /// would otherwise become expensive.
+    /// </summary>
+    private void RequestDisplayLevelsIfNeeded()
+    {
+        if (_levelsRequested || !_ownsBitmap || _bitmap is null || _levels.Count > 0 || !_hasViewport) return;
+        double physicalWidth = _imageWidth * _transform.Scale * Math.Max(0.01, _dpr);
+        if (physicalWidth <= 0) return;
+        if (_bitmap.Width <= physicalWidth * 2.0) return;
+        _levelsRequested = true;
+        PyramidRequested?.Invoke();
     }
 
     private void ScheduleZoomNotification()

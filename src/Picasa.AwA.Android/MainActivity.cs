@@ -41,6 +41,7 @@ public sealed class MainActivity : AwAUIActivity
 
     protected override void Configure(AndroidAppBuilder builder) =>
         builder
+            .UseRenderCacheOptions(AppRenderTuning.CreateCacheOptions())
 #if DEBUG
             .UseDevToolsPanel()
             .UseRemoteDevTools()

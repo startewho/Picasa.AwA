@@ -2,6 +2,14 @@
 
 本文件记录 Picasa.AwA 的功能更新、修复与历史发布说明；详细设计与实现见 [DESIGN.md](./DESIGN.md)。
 
+## v0.28 稳定态内存进一步优化
+
+- **显示金字塔按需化**：不再在 `LoadActive` 中自动克隆并构建整套显示金字塔；`StageController` 新增 `PyramidRequested` 事件，仅在用户把图片缩小到底图宽度超过物理显示宽度 **2×** 以上时，才在 UI 线程克隆当前底图并在后台构建显示层级（后台仍响应取消）。适应窗口与 100% 常规浏览稳定态只保留当前底图（高 DPI 6 MP 预览档约省 23 MB，1× 预览档约省 6 MB），1.4–2× 的轻度降采样交给 AwAUI 有界 mip 缓存。
+- **清晰度升级不再常驻旧预览**：`UpgradeResolutionAsync` 调用 `Stage.SetImage(..., reusePreviousAsLevels: false)`，升级到视口预览档或完整细节后及时释放旧预览位图与旧层级；需要缩小时再按需构建。
+- **缩略图缓存进一步收紧**：字节预算由桌面 48 MB / 移动 24 MB / 浏览器 16 MB 下调为 **32 MB / 16 MB / 8 MB**；`EnterViewer` 进入查看器时立即 `ThumbnailService.ClearMemory()` 释放网格缩略图（仍被可见单元引用的位图在卸载时通过 retired-pin 路径释放），查看器稳定态仅保留胶片带附近少量缩略图。
+- **渲染器缓存预算**：新增 `AppRenderTuning`（`RenderCacheOptions`），桌面 `AwAppBuilder`、浏览器 `BrowserAppBuilder`、Android `AndroidAppBuilder` 均调用 `UseRenderCacheOptions(...)`：GPU 图片纹理缓存 `48 → 24 MiB`、GPU 图层缓存 `32 → 8 MiB`、软件光栅 mip 缓存 `64 → 16 MiB`、字形缓存 `8 → 4 MiB`，减少预览后渲染后端驻留内存。
+- **验证**：新增 `Deep_zoom_out_builds_display_levels_lazily`（初始 0 层级、深度缩小后按需构建），全量 **75 个 xUnit 测试通过**；Preview 截图诊断错误为 0；桌面 NativeAOT `0.28.0` 冒烟与 Browser Release 构建/发布通过。实际桌面进程 100% 缩放下：空文件夹基线约 105 MB Working Set / 90 MB Private；打开 24 MP 图片并快速切换 30 张后稳定约 119 MB Working Set / 105 MB Private（应用自身相对空窗口仅增加约 15 MB Private）。
+
 ## v0.27 快速预览内存优化
 
 - **缩略图缓存按字节限额 + 显式释放**：`ThumbnailService` 新增 `maxBytes` 字节预算（桌面 48 MB / 移动 24 MB / 浏览器 16 MB）与 `CachedBytes` 统计；LRU 同时受条数与字节限制，淘汰条目在无引用时立即 `Dispose`，不再依赖不确定的 GC 终结器。新增 `TryAcquireCached` / `AcquireAsync` + `Release` 引用计数：`GridCell` 卸载/替换时释放，`Filmstrip` 滚动出视野时释放（保留可见范围 ±6 项并在重置/卸载时全部释放），被淘汰但仍被界面引用的位图延迟到最后一个引用释放后安全销毁；磁盘缓存改为在解码并发闸门内用 `FileStream.ReadExactly` 按行直接读入 `Bitmap`，移除 `File.ReadAllBytes` 的整图临时副本。

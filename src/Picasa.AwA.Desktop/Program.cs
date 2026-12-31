@@ -31,6 +31,7 @@ public static class Program
         }
 
         return AwAppBuilder.Create()
+            .UseRenderCacheOptions(AppRenderTuning.CreateCacheOptions())
             // Linux (especially GNOME/Wayland without a decoration protocol) uses our custom caption bar as CSD.
             .UseClientSideWindowDecorations()
 #if DEBUG

@@ -13,6 +13,7 @@ public static class Program
         BrowserFileBridge.TakeDroppedAsync = BrowserFolderPicker.TakeDroppedAsync;
         await BrowserFolderPicker.PreloadAsync().ConfigureAwait(true);
         var builder = BrowserAppBuilder.Create()
+            .UseRenderCacheOptions(AppRenderTuning.CreateCacheOptions())
             // On-demand CJK fallback font for the Chinese UI labels (bundled under wwwroot/fonts).
             .UseFallbackFont("fonts/NotoSansSC-Regular.otf");
 #if DEBUG
